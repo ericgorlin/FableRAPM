@@ -89,10 +89,13 @@ def read_bio(roster_dir: Path) -> pd.DataFrame:
 
 
 def player_age(h: PlayerHistory, t: int) -> np.ndarray:
-    """Age on 1 February of the season; players without a birth date on
-    record are assumed to have been 22 in their first season."""
+    """Age on 1 February of the season. Without a birth date on record a
+    player is assumed to have been 22 in his first season, or an ordinary 28
+    if he was already around when the records start."""
     age = h.ends[t] + 0.085 - h.birth
-    guess = 22.0 + (h.ends[t] - h.first)
+    seen = h.first[h.first > 0]
+    veteran = h.first == (seen.min() if len(seen) else 0)
+    guess = np.where(veteran, 28.0, 22.0) + (h.ends[t] - h.first)
     return np.where(np.isfinite(age), age, guess)
 
 

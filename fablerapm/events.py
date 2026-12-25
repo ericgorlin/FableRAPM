@@ -134,6 +134,9 @@ def _is_team_id(v: int) -> bool:
 # Charlotte and New Orleans franchise ids, sometimes within one game.
 _CHA, _NOP = 1610612766, 1610612740
 
+# Two 1996-97 players appear in the feed under ids used nowhere else.
+_V2_ALIAS = {775: 511, 471: 1489}     # Melvin Booker, Lionel Simmons
+
 
 def parse_v2(game_id: str, rows: Iterable[tuple]) -> GameEvents:
     """``rows`` are tuples in :data:`V2_COLUMNS` order, in feed order."""
@@ -157,6 +160,7 @@ def parse_v2(game_id: str, rows: Iterable[tuple]) -> GameEvents:
         p1, p2, p3 = _int(p1), _int(p2), _int(p3)
         tm1, tm2, tm3 = _int(tm1), _int(tm2), _int(tm3)
         t1, t2, t3 = _int(t1), _int(t2), _int(t3)
+        p1, p2, p3 = (_V2_ALIAS.get(p, p) for p in (p1, p2, p3))
         for p, n, tm, t in ((p1, n1, tm1, t1), (p2, n2, tm2, t2), (p3, n3, tm3, t3)):
             if _is_team_id(p) and t in (2, 3):
                 sides.setdefault(p, {}).setdefault("ha"[t == 3], 0)
@@ -215,14 +219,17 @@ def parse_v2(game_id: str, rows: Iterable[tuple]) -> GameEvents:
         elif typ == 4:
             ev = Event(period, sec, REB, team, p1)
         elif typ == 5:
-            if act == 0 and "No Turnover" in desc:
-                continue
+            # rows labelled "No Turnover" are real: the box score counts them
             ev = Event(period, sec, TOV, team, p1, p2, value=act)
         elif typ == 6:
             fl = (TECH if act in _V2_TECH_FOULS
                   else RETAIN if act in _V2_RETAIN_FOULS else NORMAL)
             ev = Event(period, sec, FOUL, team, p1, p2, value=act, flavour=fl,
                        offensive=act in _V2_OFFENSIVE_FOULS)
+            if act == 10 and p2 and tm2:    # double foul: one row, two fouls
+                events.append((i, ev))
+                ev.p2 = 0
+                ev = Event(period, sec, FOUL, tm2, p2, value=act)
         elif typ == 8:
             if not (p1 or p2):
                 continue
@@ -251,8 +258,70 @@ def parse_v2(game_id: str, rows: Iterable[tuple]) -> GameEvents:
         for e in evs:
             if e.team == _NOP:
                 e.team = _CHA
+    evs = _repair_order(evs)
     _classify_trips(evs)
     return GameEvents(game_id, evs, home, away, player_team, names, final)
+
+
+def _repair_order(evs: list[Event]) -> list[Event]:
+    """Undo three kinds of scrambling found in the stats.nba.com feeds.
+
+    Each is recognised by a sequence that cannot happen in a real game, so
+    correctly ordered plays are never touched.
+    """
+    evs = list(evs)
+    n = len(evs)
+    near = lambda a, b: a.period == b.period and abs(a.sec - b.sec) <= 2
+
+    # 1. Free throw 2 of 2 listed before 1 of 2 (common in 2017-18).
+    trips: dict[tuple, list[int]] = {}
+    for i, e in enumerate(evs):
+        if e.kind == FT and e.ft_of > 1:
+            trips.setdefault((e.period, e.sec, e.p1, e.ft_of, e.flavour), []).append(i)
+    for (_, _, _, of, _), slots in trips.items():
+        if len(slots) == of:
+            for i, e in zip(slots, sorted((evs[i] for i in slots), key=lambda e: e.ft_n)):
+                evs[i] = e
+
+    # 2. A tip-in listed before the offensive rebound that made it possible.
+    i = 0
+    open_miss = None       # index of a miss nobody has rebounded yet
+    while i < n:
+        e = evs[i]
+        if e.kind in (SHOT, FT) and e.flavour != TECH:
+            if e.kind == SHOT and open_miss is not None and evs[open_miss].team == e.team:
+                j = i + 1
+                while j < n and evs[j].kind == SUB:
+                    j += 1
+                if (j < n and evs[j].kind == REB and evs[j].p1 and evs[j].p1 == e.p1
+                        and near(evs[j], e)):
+                    evs.insert(i, evs.pop(j))
+                    i += 1
+                    e = evs[i]
+            missed = not e.made and (e.kind == SHOT or e.ft_n == e.ft_of)
+            open_miss = i if missed else None
+        elif e.kind in (REB, TOV, JUMP, START, END):
+            open_miss = None
+        i += 1
+
+    # 3. An and-one stamped a second or two away from its basket.
+    for i, e in enumerate(evs):
+        if e.kind != FT or e.ft_of != 1 or e.flavour != NORMAL or not e.p1:
+            continue
+        for step in (-1, 1):
+            j = i + step
+            while 0 <= j < n and evs[j].kind in (SUB, FOUL):
+                j += step
+            if not 0 <= j < n:
+                continue
+            b = evs[j]
+            if (b.kind == SHOT and b.made and b.p1 == e.p1 and b.sec != e.sec and near(b, e)):
+                for k in range(min(i, j), max(i, j) + 1):
+                    evs[k].sec = b.sec
+                if step == 1:
+                    evs.insert(j, evs.pop(i))
+                break
+    return evs
 
 
 def _classify_trips(evs: list[Event]) -> None:
@@ -387,7 +456,6 @@ def parse_cdn(game_id: str, rows: Iterable[tuple]) -> GameEvents:
         out[i].period, -out[i].sec,
         0 if out[i].kind == START else 2 if out[i].kind == END else 1, i))
     evs = [out[i] for i in idx]
-    # An and-one on an off-ball foul still ends the possession (see v2)
     player_team = {p: max(v, key=v.get) for p, v in votes.items()}
     fs = {home: final[0], away: final[1]} if final and home else None
     return GameEvents(game_id, evs, home, away, player_team, names, fs)
@@ -424,6 +492,8 @@ def parse_v3(game_id: str, rows: Iterable[tuple],
     def who(team, name, at, entering=False):
         ids = roster.get((team, plain_name(name)), [])
         if len(ids) > 1:
+            # someone who never appears in this game is not the one
+            ids = [p for p in ids if p in seen_at] or ids
             if entering:
                 ids = [p for p in ids if p not in on] or ids
             # namesakes: whoever shows up soonest from here on
@@ -520,7 +590,7 @@ def parse_v3(game_id: str, rows: Iterable[tuple],
     idx = sorted(range(len(out)), key=lambda i: (
         out[i].period, -out[i].sec,
         0 if out[i].kind == START else 2 if out[i].kind == END else 1, i))
-    evs = [out[i] for i in idx]
+    evs = _repair_order([out[i] for i in idx])
     _classify_trips(evs)
     final = {home: score[0], away: score[1]} if score and home else None
     return GameEvents(game_id, evs, home, away, player_team, names, final)

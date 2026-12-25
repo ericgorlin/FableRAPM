@@ -72,15 +72,18 @@ def build_data(data_dir: Path) -> dict:
             wd = np.bincount(s.deff.ravel(), minlength=len(s.pids))
             o[rows] = (f.off[s.season] - np.average(f.off[s.season], weights=wo))[at]
             d[rows] = (f.deff[s.season] - np.average(f.deff[s.season], weights=wd))[at]
-        settings.append({"o": np.round(10 * o).astype(int).tolist(),
-                         "d": np.round(10 * d).astype(int).tolist()})
+        # hundredths, so that totals round correctly and near-ties sort right
+        settings.append({"o": np.round(100 * o).astype(int).tolist(),
+                         "d": np.round(100 * d).astype(int).tolist()})
         logger.info("setting %d of %d done", code + 1, 2 ** len(SWITCHES))
 
-    findings = json.loads(resources.files(__package__).joinpath("findings.json").read_text())
+    findings = json.loads(resources.files(__package__).joinpath("findings.json").read_text(encoding="utf-8"))
     b = [birth.get(int(p), float("nan")) for p in people.index]
     return {
         "seasons": seasons,
         "players": people.tolist(),
+        "ids": [int(p) for p in people.index],
+        "minPoss": MIN_POSS,
         "birth": [round(x, 1) if np.isfinite(x) else None for x in b],
         "rows": {
             "p": [pid_ix[int(p)] for p in r["player_id"]],

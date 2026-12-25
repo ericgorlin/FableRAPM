@@ -24,8 +24,8 @@ logger = logging.getLogger(__name__)
 # Learned once on 1996-97..2025-26 by maximum marginal likelihood; a handful of
 # numbers from seven million possessions barely move when a season is added.
 # Refresh with `fablerapm fit --relearn`.
-LEARNED = Hyper(sd_o=0.7697, sd_d=1.4148, corr=0.2354, rho_o=0.9416, rho_d=0.9132)
-LEARNED_NO_BOX = Hyper(sd_o=2.4940, sd_d=2.2050, corr=0.1763, rho_o=0.8939, rho_d=0.9378)
+LEARNED = Hyper(sd_o=0.7376, sd_d=1.4306, corr=0.2337, rho_o=0.9288, rho_d=0.9105)
+LEARNED_NO_BOX = Hyper(sd_o=2.5467, sd_d=2.1252, corr=0.1519, rho_o=0.8978, rho_d=0.9329)
 LEARNED_ONE_SEASON = Hyper(sd_o=0.6433, sd_d=1.4117, corr=0.2515, rho_o=0.0, rho_d=0.0)
 LEARNED_ONE_SEASON_NO_BOX = Hyper(sd_o=2.6565, sd_d=2.0379, corr=0.2187, rho_o=0.0, rho_d=0.0)
 
@@ -205,8 +205,9 @@ def team_abbr(team_id: int, end_year: int) -> str:
     return _TEAMS.get(team_id, "?")
 
 
-def load_ratings(data_dir: Path) -> pd.DataFrame:
-    path = results_dir(data_dir) / "ratings.csv"
+def load_ratings(data_dir: Path, box: bool = True) -> pd.DataFrame:
+    path = results_dir(data_dir) / ("ratings.csv" if box else "ratings_nobox.csv")
     if not path.exists():
-        raise FileNotFoundError("No ratings yet. Run `fablerapm fit` first.")
+        cmd = "fablerapm fit" + ("" if box else " --no-box")
+        raise FileNotFoundError(f"No ratings yet. Run `{cmd}` first.")
     return pd.read_csv(path)

@@ -57,7 +57,7 @@ button.b{font:600 15px Inter,sans-serif;height:44px;padding:0 16px;border-radius
 <div class="tools">
 <label class="f">Season<select id="season"></select></label>
 <label class="f">Rank by<select id="by"><option value="t">Total</option><option value="o">Offence</option><option value="d">Defence</option></select></label>
-<label class="f">Playing time<select id="min"><option value="0.35">Regulars</option><option value="0.6">Starters</option><option value="0">Everyone</option></select></label>
+<label class="f">Playing time<select id="min"><option value="0.35">Regulars</option><option value="0.6">Starters</option><option value="0">Everyone (1,000+ possessions)</option></select></label>
 <label class="f">Find a player<input id="q" type="search" placeholder="e.g. Jokic" autocomplete="off"></label>
 </div></div></header>
 
@@ -82,7 +82,8 @@ button.b{font:600 15px Inter,sans-serif;height:44px;padding:0 16px;border-radius
 <div class="tools" style="margin:0 0 12px"><label class="f">Line up by<select id="axis"><option value="s">Season</option><option value="a">Age</option></select></label>
 <label class="f">Show<select id="what"><option value="t">Total</option><option value="o">Offence</option><option value="d">Defence</option></select></label></div>
 <svg id="chart" role="img" aria-label="Career ratings of the selected players"></svg>
-<p class="note">The shaded range covers the true value about two times in three. It is drawn for the total, at recommended settings.</p>
+<p class="note" id="cnote" role="status"></p>
+<p class="note">Dots are seasons with at least 1,000 possessions; dotted links skip seasons without one. The shaded range covers the true value about two times in three. It is drawn for the total, at recommended settings.</p>
 </div></section>
 
 <section class="band"><div class="in">
@@ -102,11 +103,11 @@ button.b{font:600 15px Inter,sans-serif;height:44px;padding:0 16px;border-radius
 {
 const D=window.DATA,R=D.rows,F=D.findings,$=i=>document.getElementById(i),N=R.p.length;
 const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';'),sg=v=>(v>0?'+':v<0?'−':'')+Math.abs(v).toFixed(1);
-const plain=s=>s.normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+const plain=s=>s.normalize('NFKD').replace(/[\u0300-\u036f.'’‘]/g,'').replace(/[-\s]+/g,' ').toLowerCase().trim();
 const FULL=2**D.switches.length-1,PCOL=['--off','--def','--c3'],P0=D.players.map(plain);
 let code=FULL,shown=25,picks=[];
 const store={get(){try{return JSON.parse(localStorage.getItem('fablerapm')||'{}')}catch{return{}}},set(v){try{localStorage.setItem('fablerapm',JSON.stringify(v))}catch{}}};
-const val=(i,k,c=code)=>{const s=D.settings[c];return(k==='o'?s.o[i]:k==='d'?s.d[i]:s.o[i]+s.d[i])/10};
+const val=(i,k,c=code)=>{const s=D.settings[c];return(k==='o'?s.o[i]:k==='d'?s.d[i]:s.o[i]+s.d[i])/100};
 const maxN=[];for(let i=0;i<N;i++)maxN[R.s[i]]=Math.max(maxN[R.s[i]]||0,R.n[i]);
 
 $('season').innerHTML='<option value="all">All seasons</option>'+D.seasons.map((s,i)=>`<option value="${i}">${s}</option>`).reverse().join('');
@@ -115,28 +116,31 @@ $('adj').innerHTML=F.switches.map((a,i)=>`<label class="adj"><div><strong>${esc(
 const pool=()=>{const s=$('season').value,m=+$('min').value,out=[];for(let i=0;i<N;i++)if((s==='all'||R.s[i]==s)&&R.n[i]>=m*maxN[R.s[i]])out.push(i);return out};
 const order=(ids,c)=>{const k=$('by').value;return ids.slice().sort((a,b)=>val(b,k,c)-val(a,k,c))};
 
+const nobody=(q,s)=>!P0.some(n=>n.includes(q))?`No player by that name has a season with ${D.minPoss.toLocaleString('en-US')} possessions.`
+ :s!=='all'&&!R.p.some((p,i)=>R.s[i]==s&&P0[p].includes(q))?'He has no rating this season. Set the season to "All seasons" to find him.':'He played less than that this season. Set playing time to "Everyone".';
 function list(){
- const s=$('season').value,ids=order(pool(),code),q=plain($('q').value.trim());
+ const s=$('season').value,ids=order(pool(),code),q=plain($('q').value);
  $('title').textContent=s==='all'?'Best seasons since '+D.seasons[0]:'Best players, '+D.seasons[s];
  let rows=ids.map((i,r)=>[i,r+1]);if(q)rows=rows.filter(([i])=>P0[R.p[i]].includes(q));
  const top=rows.slice(0,shown);let lo=0,hi=1;
  for(const[i]of top)for(const k of'od'){const v=val(i,k);lo=Math.min(lo,v);hi=Math.max(hi,v)}
  const x=v=>(v-lo)/(hi-lo)*100,bar=(v,c)=>`<i class="${c}${v<0?' neg':''}" style="left:${x(Math.min(v,0))}%;width:${Math.max(Math.abs(x(v)-x(0)),.4)}%"></i>`;
  $('list').innerHTML=top.map(([i,r])=>{const o=val(i,'o'),d=val(i,'d'),t=val(i,'t'),b=R.best[i]/10;
-  return`<button class="row" data-i="${i}" aria-pressed="${picks.includes(R.p[i])}"><span class="rk">${r}</span><span class="nm">${esc(D.players[R.p[i]])}<small>${esc(R.t[i])}${s==='all'?', '+D.seasons[R.s[i]]:''}${code===FULL&&s!=='all'&&b>=1?', '+Math.round(b)+'% chance he was the best':''}</small></span><span class="bars" data-t="${esc(D.players[R.p[i]])}: offence ${sg(o)}, defence ${sg(d)}">${bar(o,'o')}${bar(d,'d')}<b style="left:${x(0)}%"></b></span><span class="tot">${sg($('by').value==='o'?o:$('by').value==='d'?d:t)}<small>${sg(o)} / ${sg(d)}</small></span></button>`}).join('')||'<p style="padding:24px 0">Nobody matches. Try "Everyone" under playing time.</p>';
+  return`<button class="row" data-i="${i}" aria-pressed="${picks.includes(R.p[i])}"><span class="rk">${r}</span><span class="nm">${esc(D.players[R.p[i]])}<small>${esc(R.t[i])}${s==='all'?', '+D.seasons[R.s[i]]:''}${code===FULL&&s!=='all'&&b>=1?', '+Math.round(b)+'% chance he was the best':''}</small></span><span class="bars" data-t="${esc(D.players[R.p[i]])}: offence ${sg(o)}, defence ${sg(d)}">${bar(o,'o')}${bar(d,'d')}<b style="left:${x(0)}%"></b></span><span class="tot">${sg($('by').value==='o'?o:$('by').value==='d'?d:t)}<small>${sg(o)} / ${sg(d)}</small></span></button>`}).join('')||`<p style="padding:24px 0">${nobody(q,s)}</p>`;
  $('more').hidden=rows.length<=shown;
 }
 function moved(){
  if(code===FULL){$('moved').innerHTML='';return}
  const a=order(pool(),FULL),b=order(pool(),code),ra={},rb={};a.forEach((i,r)=>ra[i]=r+1);b.forEach((i,r)=>rb[i]=r+1);
  const near=a.filter(i=>ra[i]<=60||rb[i]<=60).map(i=>[i,val(i,$('by').value)-val(i,$('by').value,FULL)]).sort((x,y)=>y[1]-x[1]);
- const f=l=>l.map(([i,v])=>`<div><span>${esc(D.players[R.p[i]])}</span><b>${sg(v)}</b></div>`).join('');
+ const f=l=>l.map(([i,v])=>`<div><span>${esc(D.players[R.p[i]])}${$('season').value==='all'?', '+D.seasons[R.s[i]]:''}</span><b>${sg(v)}</b></div>`).join('');
  $('moved').innerHTML=`<h3>What your settings change</h3><div class="mv"><section>${f(near.slice(0,6))}</section><section>${f(near.slice(-6).reverse())}</section></div>`;
 }
 function chips(){$('chips').innerHTML=picks.map((p,j)=>`<span class="chip sw" style="--k:var(${PCOL[j]})">${esc(D.players[p])}<button data-p="${p}" aria-label="Remove ${esc(D.players[p])}">×</button></span>`).join('')||'<p>Tap players in the list above, up to three.</p>'}
 let pts=[];
 function draw(){
- const el=$('chart'),W=el.clientWidth,H=el.clientHeight,L=36,B=30,T=14,Rr=14,k=$('what').value,ax=$('axis').value;pts=[];
+ const el=$('chart'),W=el.clientWidth,H=el.clientHeight,L=36,B=30,T=14,Rr=34,k=$('what').value,ax=$('axis').value;pts=[];
+ const lost=ax==='a'?picks.filter(p=>D.birth[p]==null).map(p=>D.players[p]):[];$('cnote').textContent=lost.length?`No birth date on record for ${lost.join(' or ')}, so he cannot be lined up by age.`:'';
  const S=picks.map(p=>{const r=[];for(let i=0;i<N;i++)if(R.p[i]===p){const y=+D.seasons[R.s[i]].slice(0,4)+1,b=D.birth[p];if(ax==='a'&&b==null)continue;r.push({i,x:ax==='s'?y:y+.1-b,v:val(i,k),e:k==='t'&&code===FULL?R.sd[i]/10:0})}return r});
  const all=S.flat();if(!all.length){el.innerHTML='';return}
  let x0=Math.min(...all.map(d=>d.x)),x1=Math.max(...all.map(d=>d.x));if(x1-x0<4){x0-=2;x1+=2}
@@ -146,8 +150,10 @@ function draw(){
  const span=x1-x0,step=Math.max(1,Math.ceil(span/Math.max(3,Math.floor(W/80))));
  for(let v=Math.ceil(x0);v<=x1;v+=step)h+=`<text x="${X(v)}" y="${H-8}" text-anchor="middle">${ax==='s'?`${v-1}-${String(v).slice(2)}`:v}</text>`;
  S.forEach((r,j)=>{const c=`var(${PCOL[j]})`;if(!r.length)return;
-  if(r[0].e)h+=`<path d="M${r.map(d=>X(d.x)+','+Y(d.v+d.e)).join('L')}L${r.slice().reverse().map(d=>X(d.x)+','+Y(d.v-d.e)).join('L')}Z" fill="${c}" opacity=".13"/>`;
-  h+=`<path d="M${r.map(d=>X(d.x)+','+Y(d.v)).join('L')}" fill="none" stroke="${c}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+  const runs=[[r[0]]];for(let m=1;m<r.length;m++)R.s[r[m].i]-R.s[r[m-1].i]>1?runs.push([r[m]]):runs.at(-1).push(r[m]);
+  runs.forEach((g,m)=>{if(g[0].e)h+=`<path d="M${g.map(d=>X(d.x)+','+Y(d.v+d.e)).join('L')}L${g.slice().reverse().map(d=>X(d.x)+','+Y(d.v-d.e)).join('L')}Z" fill="${c}" opacity=".13"/>`;
+   h+=`<path d="M${g.map(d=>X(d.x)+','+Y(d.v)).join('L')}" fill="none" stroke="${c}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+   if(m){const e=runs[m-1].at(-1);h+=`<path d="M${X(e.x)},${Y(e.v)}L${X(g[0].x)},${Y(g[0].v)}" stroke="${c}" stroke-width="1.5" stroke-dasharray="2 6" opacity=".7"/>`}});
   r.forEach(d=>{h+=`<circle cx="${X(d.x)}" cy="${Y(d.v)}" r="4.5" fill="${c}" stroke="var(--pick)" stroke-width="2"/>`;pts.push({x:X(d.x),y:Y(d.v),i:d.i})})});
  el.innerHTML=h;
 }
@@ -156,10 +162,10 @@ $('chart').onpointermove=e=>{const r=$('chart').getBoundingClientRect(),x=e.clie
  tip(e,m&&`<b>${esc(D.players[R.p[m.i]])}</b>, ${D.seasons[R.s[m.i]]} ${esc(R.t[m.i])}<br>Total ${sg(val(m.i,'t'))}<br>Offence ${sg(val(m.i,'o'))}, defence ${sg(val(m.i,'d'))}`)};
 $('chart').onpointerleave=e=>tip(e);
 $('list').onpointermove=e=>{const b=e.target.closest('.bars');tip(e,b&&esc(b.dataset.t))};$('list').onpointerleave=e=>tip(e);
-const save=()=>store.set({code,picks:picks.map(p=>D.players[p]),season:$('season').value,by:$('by').value});
+const save=()=>store.set({code,ids:picks.map(p=>D.ids[p]),season:$('season').value,by:$('by').value});
 const all=()=>{list();moved();chips();draw();save()};
-$('list').onclick=e=>{const b=e.target.closest('.row');if(!b)return;const p=R.p[b.dataset.i],j=picks.indexOf(p);j>=0?picks.splice(j,1):(picks.length>2&&picks.shift(),picks.push(p));const y=scrollY;all();scrollTo(0,y)};
-$('chips').onclick=e=>{const p=e.target.dataset.p;if(p!=null){picks=picks.filter(q=>q!=p);all()}};
+$('list').onclick=e=>{const b=e.target.closest('.row');if(!b)return;const p=R.p[b.dataset.i],j=picks.indexOf(p);j>=0?picks.splice(j,1):(picks.length>2&&picks.shift(),picks.push(p));const y=scrollY,i=b.dataset.i;all();scrollTo(0,y);$('list').querySelector(`[data-i="${i}"]`)?.focus({preventScroll:true})};
+$('chips').onclick=e=>{const p=e.target.dataset.p;if(p!=null){picks=picks.filter(q=>q!=p);all();($('chips').querySelector('button')||$('axis')).focus({preventScroll:true})}};
 F.switches.forEach((a,i)=>$('sw'+i).onchange=e=>{code=e.target.checked?code|1<<i:code&~(1<<i);all()});
 $('reset').onclick=()=>{code=FULL;F.switches.forEach((a,i)=>$('sw'+i).checked=true);all()};
 for(const i of['season','by','min'])$(i).onchange=()=>{shown=25;all()};
@@ -170,7 +176,7 @@ $('hh').textContent=F.headline.title;$('hp').textContent=F.headline.text;$('hn')
 for(const k of['kept','parked'])$(k).innerHTML=F[k].map(x=>`<div class="idea"><b>${esc(x.name)}</b><span>${esc(x.text)}</span></div>`).join('');
 const was=store.get();$('season').value=was.season!=null&&[...$('season').options].some(o=>o.value===was.season)?was.season:String(D.seasons.length-1);if(['t','o','d'].includes(was.by))$('by').value=was.by;
 if(Number.isInteger(was.code)&&was.code>=0&&was.code<=FULL){code=was.code;F.switches.forEach((a,i)=>$('sw'+i).checked=!!(code>>i&1))}
-picks=(Array.isArray(was.picks)?was.picks:F.start).map(n=>D.players.indexOf(n)).filter(p=>p>=0).slice(0,3);
+picks=(Array.isArray(was.ids)?was.ids.map(n=>D.ids.indexOf(n)):F.start.map(n=>D.players.indexOf(n))).filter(p=>p>=0).slice(0,3);
 all();const ro=new ResizeObserver(draw);ro.observe($('chart'));
 }
 </script>

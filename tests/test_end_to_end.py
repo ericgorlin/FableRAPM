@@ -91,6 +91,9 @@ def league(tmp_path_factory):
 
 @pytest.fixture(autouse=True)
 def offline(monkeypatch):
+    # a build looks for files it lacks; here every source says "no such file"
+    monkeypatch.setattr(sources, "_get", lambda *a, **k: None)
+
     def no_network(*a, **k):
         raise AssertionError("tests must not touch the network")
     monkeypatch.setattr(sources.requests, "get", no_network)
@@ -116,6 +119,9 @@ def test_whole_pipeline(league, capsys):
     assert run(root, "fit") == 0
     r = pd.read_csv(root / "results" / "ratings.csv")
     assert set(r["season"]) == set(SEASONS)
+    box = load(root, SEASONS, "box")
+    played = box[box["off_poss"] + box["def_poss"] > 0].groupby(["season", "player_id"]).size()
+    assert (r.set_index(["season", "player_id"])["games"] == played).all()
     truth = r["player_id"].map(lambda p: skill[p].sum())
     assert np.corrcoef(truth, r["rapm"])[0, 1] > 0.75
     np.testing.assert_allclose(r["orapm"] + r["drapm"], r["rapm"], atol=0.0021)
@@ -133,6 +139,72 @@ def test_whole_pipeline(league, capsys):
     five = ", ".join(f"Player {1000 + j}" for j in range(5))
     assert run(root, "matchup", five, five) == 0
     assert "Expected margin: +0.0" in capsys.readouterr().out
+
+
+def _live_game(rng, gid, skill):
+    rows, _ = play_game(rng, gid, TEAMS[0], TEAMS[1], skill)
+    acts = [{c: v for c, v in zip(CDN_COLUMNS, r) if c != "gameId"} for r in rows]
+    acts[5]["playerNameI"] = "L. Dončić"
+    return json.dumps({"game": {"gameId": gid, "actions": acts}}, ensure_ascii=False).encode()
+
+
+def test_update_adds_live_games_and_survives_interruption(league, tmp_path, monkeypatch, capsys):
+    import shutil
+    from fablerapm import build
+    root = tmp_path / "copy"
+    shutil.copytree(league[0], root)
+    assert run(root, "build", "--seasons", ":".join(SEASONS)) == 0
+    rng = np.random.default_rng(9)
+    games = {f"00224{i:05d}": _live_game(rng, f"00224{i:05d}", league[1]) for i in range(1, 9)}
+
+    class Reply:
+        def __init__(self, content):
+            self.content = content
+
+        def json(self):
+            return json.loads(self.content)
+
+    def fake_get(url, tries=4):
+        if "scheduleLeague" in url:
+            days = [{"games": [{"gameId": g, "gameStatus": 3} for g in games]}]
+            return Reply(json.dumps({"leagueSchedule": {
+                "seasonYear": "2024-25", "gameDates": days}}).encode())
+        gid = url[-15:-5]
+        return Reply(games[gid]) if gid in games else None
+
+    monkeypatch.setattr(sources, "_get", fake_get)
+    monkeypatch.setattr(cli, "current_season_end_year", lambda: 2025)
+    real = build.build
+    monkeypatch.setattr(build, "build", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("cut")))
+    assert run(root, "update") == 1                 # downloaded, then died
+    monkeypatch.setattr(build, "build", real)
+    assert run(root, "update") == 0                 # nothing new to fetch, still finishes
+    r = pd.read_csv(root / "results" / "ratings.csv")
+    assert "2024-25" in set(r["season"])
+    capsys.readouterr()
+    assert run(root, "update") == 0
+    assert "up to date" in capsys.readouterr().out
+
+
+def test_partial_download_is_rebuilt_when_the_rest_arrives(league, tmp_path):
+    import shutil
+    from fablerapm.build import is_current
+    root = tmp_path / "copy"
+    shutil.copytree(league[0], root)
+    assert run(root, "build", "--seasons", SEASONS[0]) == 0
+    assert is_current(root, SEASONS[0])
+    shutil.copy(root / "raw" / "cdnnba_2023.tar.xz", root / "raw" / "cdnnba_po_2022.tar.xz")
+    assert not is_current(root, SEASONS[0])
+
+
+def test_namesakes_have_to_be_told_apart():
+    r = pd.DataFrame({"player_id": [1, 2, 3], "player": ["Mike James", "Mike James", "P.J. Tucker"],
+                      "season": ["2005-06", "2017-18", "2017-18"], "off_poss": [9, 1, 5]})
+    with pytest.raises(SystemExit, match="several"):
+        cli.find_player(r, "Mike James")
+    assert cli.find_player(r, "mike james@2017-18") == 2
+    assert cli.find_player(r, "1") == 1
+    assert cli.find_player(r, "pj tucker") == 3
 
 
 def test_missing_data_is_explained(tmp_path, capsys):

@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 from concurrent.futures import ProcessPoolExecutor
@@ -21,7 +22,7 @@ import pandas as pd
 
 from .events import parse_cdn, parse_v2, parse_v3, v3_roster
 from .parse import BOX_COLUMNS, POSS_COLUMNS, SHOT_COLUMNS, parse_game
-from .sources import player_list, season_feeds
+from .sources import player_list, raw_files, season_feeds
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +36,15 @@ def season_dir(data_dir: Path, season: str) -> Path:
 
 def is_built(data_dir: Path, season: str) -> bool:
     return all((season_dir(data_dir, season) / f"{t}.parquet").exists() for t in TABLES)
+
+
+def is_current(data_dir: Path, season: str) -> bool:
+    """Built, and from exactly the raw files now on disk (or none remain)."""
+    if not is_built(data_dir, season):
+        return False
+    now = raw_files(data_dir, season)
+    path = season_dir(data_dir, season) / "sources.json"
+    return not now or (path.exists() and json.loads(path.read_text()) == now)
 
 
 def _iter_games(feed: str, df: pd.DataFrame, names: dict[int, str]):
@@ -53,6 +63,7 @@ def _iter_games(feed: str, df: pd.DataFrame, names: dict[int, str]):
 
 
 def build_season(data_dir: Path, season: str) -> dict:
+    used = raw_files(data_dir, season)
     feeds = season_feeds(data_dir, season)
     if not feeds:
         raise FileNotFoundError(
@@ -100,14 +111,16 @@ def build_season(data_dir: Path, season: str) -> dict:
     names.update({p: full_names[p] for p in names if p in full_names})
     out = season_dir(data_dir, season)
     out.mkdir(parents=True, exist_ok=True)
+    (out / "sources.json").unlink(missing_ok=True)   # until everything is written
     pd.DataFrame(sorted(names.items()), columns=["player_id", "name"]).to_csv(
-        out / "players.csv", index=False)
+        out / "players.csv", index=False, encoding="utf-8")
     pd.DataFrame(sorted(failed.items()), columns=["game_id", "error"]).to_csv(
         out / "failed.csv", index=False)
     for name, df in tables.items():
         tmp = out / f"{name}.parquet.part"
         df.to_parquet(tmp, index=False, compression="zstd")
         tmp.replace(out / f"{name}.parquet")
+    (out / "sources.json").write_text(json.dumps(used, indent=1))
     gm = tables["games"]
     return {
         "season": season, "games": len(gm), "failed": len(failed),
@@ -131,9 +144,16 @@ def _shrink(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+def _widen(df: pd.DataFrame) -> pd.DataFrame:
+    """Small integers are for storage only: adding two int8 columns silently
+    wraps around at 127."""
+    small = [c for c in df.columns if pd.api.types.is_signed_integer_dtype(df[c].dtype)]
+    return df.astype({c: np.int64 for c in small})
+
+
 def build(data_dir: Path, seasons: list[str], workers: int | None = None,
           force: bool = False) -> list[dict]:
-    todo = [s for s in seasons if force or not is_built(data_dir, s)]
+    todo = [s for s in seasons if force or not is_current(data_dir, s)]
     if not todo:
         return []
     workers = workers or min(os.cpu_count() or 1, len(todo))
@@ -158,7 +178,7 @@ def load(data_dir: Path, seasons: list[str], table: str,
         if not path.exists():
             raise FileNotFoundError(
                 f"{s} is not built. Run `fablerapm build --seasons {s}`.")
-        df = pd.read_parquet(path, columns=columns)
+        df = _widen(pd.read_parquet(path, columns=columns))
         if "game_id" in df and table != "games":
             df["game_id"] = df["game_id"].astype(str)
         df["season"] = s

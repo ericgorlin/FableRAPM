@@ -311,27 +311,28 @@ BETA_SD = 0.03  # weak prior on box coefficients: 3 pts/100 per 1 sd of a stat
 
 
 def fit(blocks: list[Block], hyper: Hyper, want_cov: bool = False,
-        beta: np.ndarray | None = None, loosen: dict[int, float] | None = None) -> Fit:
-    """Posterior means (and optionally covariances) given hyperparameters.
-
-    ``beta`` fixes the box weights instead of estimating them -- used when
-    forecasting, where weights must come from earlier seasons only.
-    """
+        loosen: dict[int, float] | None = None) -> Fit:
+    """Posterior means (and optionally covariances) given hyperparameters."""
     sv = Solver(blocks, hyper, loosen)
     use_box = blocks[0].Z is not None
     ll = -0.5 * (sum(b.m.n * np.log(b.sigma2) + b.m.yy / b.sigma2 for b in blocks)
                  + sv.logdet - sv.prior_logdet)
-    if use_box and beta is None:
-        beta, gain = _fit_beta(sv, blocks)
+    H = None
+    if use_box:
+        beta, gain, H = _fit_beta(sv, blocks)
         ll += gain
-    # beta is learned cross-fitted, then applied to features from every game
-    x, beta = _residual_states(sv, blocks, beta)
-    if not use_box:
-        ll += 0.5 * sum(sv.expand(t, b.m.b / b.sigma2) @ x[t] for t, b in enumerate(blocks))
+        # beta is learned cross-fitted, then applied to features from every game
+        x = _residual_states(sv, blocks, beta)
+    else:
+        beta = None
+        rhs = [sv.expand(t, b.m.b / b.sigma2) for t, b in enumerate(blocks)]
+        x = sv.solve(rhs)
+        ll += 0.5 * sum(r @ v for r, v in zip(rhs, x))
 
     out = Fit(hyper, [b.season for b in blocks], {}, {}, {}, {}, beta, loglik=float(ll),
               beta_def=beta)
     covs = sv.marginal_cov() if want_cov else None
+    slopes = _rating_slopes(sv, blocks) if want_cov and use_box else None
     for t, b in enumerate(blocks):
         p, n = len(b.pids), len(sv.chain.ids[t])
         o, d = x[t][:p].copy(), x[t][n:n + p].copy()
@@ -346,29 +347,59 @@ def fit(blocks: list[Block], hyper: Hyper, want_cov: bool = False,
         out.fixed[b.season] = x[t][sv.q * n:]
         if want_cov:
             i = np.r_[np.arange(p), n + np.arange(p)]
-            out.cov[b.season] = covs[t][np.ix_(i, i)]
+            c = covs[t][np.ix_(i, i)]
+            if use_box:   # the box weights are themselves uncertain
+                G = slopes[t]
+                c = c + G @ np.linalg.solve(H, G.T)
+            out.cov[b.season] = c
+    return out
+
+
+def _rating_slopes(sv: Solver, blocks: list[Block]) -> list[np.ndarray]:
+    """d(rating)/d(box weights): the direct effect of the features minus what
+    the lineup results take back."""
+    k = blocks[0].Z.shape[1]
+    ZZ = [np.block([[b.Z, np.zeros_like(b.Z)], [np.zeros_like(b.Z), b.Z]]) for b in blocks]
+    back = sv.solve([sv.expand(t, b.m.A[:, :2 * len(b.pids)] @ Z / b.sigma2)
+                     for t, (b, Z) in enumerate(zip(blocks, ZZ))])
+    out = []
+    for t, (b, Z) in enumerate(zip(blocks, ZZ)):
+        p, n = len(b.pids), len(sv.chain.ids[t])
+        i = np.r_[np.arange(p), n + np.arange(p)]
+        out.append(Z - back[t][i])
+    assert out[0].shape[1] == 2 * k
     return out
 
 
 def combine(offence: Fit, defence: Fit) -> Fit:
-    """Offensive ratings from one fit, defensive ratings from another."""
+    """Offensive ratings from one fit, defensive ratings from another.
+
+    Each side keeps the uncertainty of its own fit. The link between the two
+    is not available from either alone; the offence fit's correlation is used.
+    """
     from dataclasses import replace
+
+    cov = {}
+    for s, c in offence.cov.items():
+        if s not in defence.cov:
+            cov[s] = c
+            continue
+        p = len(c) // 2
+        ratio = np.ones(2 * p)
+        ratio[p:] = np.sqrt(np.diag(defence.cov[s])[p:] / np.diag(c)[p:])
+        cov[s] = c * ratio[:, None] * ratio[None]
     return replace(offence, deff=defence.deff, box_def=defence.box_def, beta_def=defence.beta,
-                   def_shift=defence.def_shift)
+                   def_shift=defence.def_shift, cov=cov)
 
 
-def _residual_states(sv: Solver, blocks: list[Block], beta: np.ndarray | None = None):
+def _residual_states(sv: Solver, blocks: list[Block], beta: np.ndarray) -> list[np.ndarray]:
     """Posterior mean of the part of each player the features do not explain."""
-    if blocks[0].Z is None:
-        return sv.solve([sv.expand(t, b.m.b / b.sigma2) for t, b in enumerate(blocks)]), None
-    if beta is None:
-        beta = _fit_beta(sv, blocks)[0]
     k = len(beta) // 2
     rhs = []
     for t, b in enumerate(blocks):
         prior = np.r_[b.Z @ beta[:k], b.Z @ beta[k:]]
         rhs.append(sv.expand(t, (b.m.b - b.m.A[:, :2 * len(b.pids)] @ prior) / b.sigma2))
-    return sv.solve(rhs), beta
+    return sv.solve(rhs)
 
 
 def _fit_beta(sv: Solver, blocks: list[Block]):
@@ -385,7 +416,7 @@ def _fit_beta(sv: Solver, blocks: list[Block]):
     beta = np.linalg.solve(H, g)
     quad = sum(r[:, 0] @ x[:, 0] for r, x in zip(rhs, sol))
     ll = 0.5 * g @ beta - 0.5 * np.linalg.slogdet(H * BETA_SD ** 2)[1] + 0.5 * quad
-    return beta, float(ll)
+    return beta, float(ll), H
 
 
 def star_scales(blocks: list[Block], hyper: Hyper, nu: float = 5.0, rounds: int = 3,
@@ -401,7 +432,10 @@ def star_scales(blocks: list[Block], hyper: Hyper, nu: float = 5.0, rounds: int 
     scale: dict[int, float] = {}
     for _ in range(rounds):
         sv = Solver(blocks, hyper, scale or None)
-        x, _ = _residual_states(sv, blocks)
+        if blocks[0].Z is None:
+            x = sv.solve([sv.expand(t, b.m.b / b.sigma2) for t, b in enumerate(blocks)])
+        else:
+            x = _residual_states(sv, blocks, _fit_beta(sv, blocks)[0])
         cov = sv.marginal_cov()
         S, F, Q = hyper.transition()
         Si, Qi, q = np.linalg.inv(S), np.linalg.inv(Q), sv.q

@@ -65,6 +65,10 @@ def validate(data_dir: Path, seasons: list[str]) -> tuple[pd.DataFrame, list[str
     for r in table.to_dict("records"):
         if r["score_ok"] < 97:
             problems.append(f"{r['season']}: only {r['score_ok']:.1f}% of final scores match")
+        # play-in games (at most eight a year) are known to be absent
+        if r.get("games_missing", 0) > 8:
+            problems.append(f"{r['season']}: {int(r['games_missing'])} games are missing; "
+                            "re-run `fablerapm download` and `fablerapm build`")
         if np.isfinite(r.get("pm_within_2", np.nan)) and r["pm_within_2"] < 98:
             problems.append(f"{r['season']}: only {r['pm_within_2']:.1f}% of plus-minus within 2")
         if np.isfinite(r.get("pts", np.nan)) and r["pts"] < 99:

@@ -363,6 +363,8 @@ def parse_game(g: GameEvents) -> ParsedGame:
             elif k == JUMP:
                 if e.team in other and cur.off is not None and e.sec < plen:
                     if e.team != cur.off:
+                        if _turnover_follows(evs, i, cur.off):
+                            continue  # held ball: the turnover row ends it
                         if cur.active or cur.start - e.sec > 0:
                             close(e.sec)
                         else:
@@ -390,6 +392,22 @@ def parse_game(g: GameEvents) -> ParsedGame:
         audit["score_diff"] = sum(abs(score[t] - g.final_score[t]) for t in teams)
     out.audit = audit
     return out
+
+
+def _turnover_follows(evs, i, team) -> bool:
+    """Is this jump ball the first half of a held-ball turnover by ``team``?
+
+    Feeds list the tip first and the "lost ball" for the same play after it,
+    sometimes a few seconds later on the clock.
+    """
+    for e in evs[i + 1:]:
+        if evs[i].sec - e.sec > 10:
+            return False
+        if e.kind == TOV:
+            return e.team == team
+        if e.kind != SUB:
+            return False
+    return False
 
 
 def _has_and_one(evs, i, shot) -> bool:

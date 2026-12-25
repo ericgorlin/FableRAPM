@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import re
 import sys
 import time
 import unicodedata
@@ -32,23 +33,34 @@ logger = logging.getLogger("fablerapm")
 
 def _plain(s: str) -> str:
     s = unicodedata.normalize("NFKD", s)
-    return "".join(c for c in s if not unicodedata.combining(c)).lower().strip()
+    s = "".join(c for c in s if not unicodedata.combining(c)).lower()
+    return " ".join(re.sub(r"[.'\u2018\u2019]", "", s).replace("-", " ").split())
 
 
 def find_player(ratings: pd.DataFrame, query: str) -> int:
-    """Player id for a name; accents and case do not matter."""
-    people = (ratings.groupby(["player_id", "player"])["off_poss"].sum()
-              .reset_index().sort_values("off_poss", ascending=False))
-    q = _plain(query)
+    """Player id for a name (or an id). Accents, case and dots do not matter;
+    ``name@2017-18`` looks only at players who appeared that season."""
+    name, _, season = query.partition("@")
+    pool = ratings
+    if season:
+        pool = ratings[ratings["season"] == parse_seasons(season)[0]]
+    if name.strip().isdigit() and int(name) in set(pool["player_id"]):
+        return int(name)
+    people = (pool.groupby(["player_id", "player"])
+              .agg(n=("off_poss", "sum"), a=("season", "min"), b=("season", "max"))
+              .reset_index().sort_values("n", ascending=False))
+    q = _plain(name)
     plain = people["player"].map(_plain)
     hits = people[plain == q]
     if hits.empty:
         hits = people[plain.map(lambda n: all(w in n for w in q.split()))]
     if hits.empty:
         raise SystemExit(f"No player matches {query!r}")
-    if len(hits) > 1 and _plain(hits.iloc[0]["player"]) != q:
-        names = ", ".join(hits["player"].head(8))
-        raise SystemExit(f"{query!r} matches several players: {names}")
+    if len(hits) > 1:
+        lines = "\n".join(f"  {r.player_id:>8}  {r.player}  {r.a} to {r.b}"
+                          for r in hits.head(8).itertuples())
+        raise SystemExit(f"{query!r} matches several players. Use more of the name, "
+                         f"name@season, or the number:\n{lines}")
     return int(hits.iloc[0]["player_id"])
 
 
@@ -63,15 +75,13 @@ def cmd_download(a) -> int:
 
 
 def cmd_build(a) -> int:
-    from .build import build, is_built
-    from .sources import download, mirror_names, raw_dir
+    from .build import build, is_current
+    from .sources import download
 
     seasons = parse_seasons(a.seasons)
-    need = [s for s in seasons if a.force or not is_built(a.data_dir, s)]
-    lacking = [s for s in need if not any(
-        (raw_dir(a.data_dir) / f"{n}.tar.xz").exists() for _, n in mirror_names(s))]
-    if lacking:
-        download(a.data_dir, lacking)
+    need = [s for s in seasons if a.force or not is_current(a.data_dir, s)]
+    if need:
+        download(a.data_dir, need)      # skips whatever is already on disk
     t = time.time()
     rows = build(a.data_dir, seasons, workers=a.workers, force=a.force)
     if not rows:
@@ -128,7 +138,7 @@ def _leaders(r: pd.DataFrame, n: int, min_poss: float | None = None,
 
 def cmd_top(a) -> int:
     from .ratings import load_ratings
-    r = load_ratings(a.data_dir)
+    r = load_ratings(a.data_dir, box=not a.no_box)
     if a.season == "ever":
         by = r.copy()
     else:
@@ -143,8 +153,8 @@ def cmd_top(a) -> int:
 
 def cmd_player(a) -> int:
     from .ratings import load_ratings
-    r = load_ratings(a.data_dir)
-    x = r[r["player_id"] == find_player(r, " ".join(a.name))]
+    r = load_ratings(a.data_dir, box=not a.no_box)
+    x = r[r["player_id"] == find_player(r, " ".join(a.name))].sort_values("season")
     print(x["player"].iloc[0])
     out = x[["season", "team", "games", "orapm", "drapm", "rapm", "rapm_sd", "plain_rapm"]]
     _show(out.rename(columns={"orapm": "off", "drapm": "def", "rapm": "total",
@@ -154,7 +164,7 @@ def cmd_player(a) -> int:
 
 def cmd_matchup(a) -> int:
     from .ratings import load_ratings
-    r = load_ratings(a.data_dir)
+    r = load_ratings(a.data_dir, box=not a.no_box)
     net, var = np.zeros(2), np.zeros(2)
     for i, side in enumerate((a.lineup, a.versus)):
         if not side:
@@ -165,8 +175,8 @@ def cmd_matchup(a) -> int:
             raise SystemExit("A lineup needs exactly five comma-separated players")
         rows = []
         for n in names:
-            n, _, season = n.partition("@")
             pid = find_player(r, n)
+            n, _, season = n.partition("@")
             x = r[r["player_id"] == pid].sort_values("season")
             if season:
                 x = x[x["season"] == parse_seasons(season)[0]]
@@ -179,7 +189,7 @@ def cmd_matchup(a) -> int:
         net[i] = t["rapm"].sum()
         var[i] = sum(x["rapm_sd"] ** 2 for x in rows)
     print(f"\nExpected margin: {net[0] - net[1]:+.1f} per 100 possessions "
-          f"(+/- {np.sqrt(var.sum()):.1f}), about {(net[0] - net[1]):+.0f} over a full game")
+          f"(+/- {np.sqrt(var.sum()):.1f}), roughly one game")
     return 0
 
 
@@ -196,18 +206,25 @@ def cmd_explorer(a) -> int:
 
 
 def cmd_update(a) -> int:
-    from .build import build
-    from .sources import download, fetch_live
+    from .build import build, season_dir
+    from .ratings import built_seasons, results_dir
+    from .sources import download, fetch_live, raw_files
     season = season_str(current_season_end_year())
     download(a.data_dir, [season])   # rosters, for birth dates
-    n = fetch_live(a.data_dir, season)
-    print(f"{n} new games")
-    if n:
-        build(a.data_dir, [season], force=True)
-        a.relearn = a.no_box = False
-        a.seasons = "all"
-        return cmd_fit(a)
-    return 0
+    print(f"{fetch_live(a.data_dir, season)} new games")
+    # Decide from what is on disk, not from this download, so that a run
+    # interrupted halfway is finished by the next one.
+    if raw_files(a.data_dir, season):
+        build(a.data_dir, [season])
+    ratings = results_dir(a.data_dir) / "ratings.csv"
+    newest = max((season_dir(a.data_dir, s) / "games.parquet").stat().st_mtime
+                 for s in built_seasons(a.data_dir)) if built_seasons(a.data_dir) else 0
+    if not newest or (ratings.exists() and ratings.stat().st_mtime > newest):
+        print("Ratings are up to date.")
+        return 0
+    a.relearn = a.no_box = False
+    a.seasons = "all"
+    return cmd_fit(a)
 
 
 def cmd_all(a) -> int:
@@ -246,14 +263,21 @@ def main(argv=None) -> int:
     p.add_argument("--no-box", action="store_true",
                    help="lineup results only, ignoring box scores")
     p = add("top", cmd_top)
+    readers = [p]
     p.add_argument("season", nargs="?", default="latest", help="2015-16, latest, or ever")
     p.add_argument("-n", type=int, default=20)
     p.add_argument("--by", choices=["total", "off", "def"], default="total")
     p.add_argument("--min-poss", type=float, default=None)
-    add("player", cmd_player).add_argument("name", nargs="+")
+    p = add("player", cmd_player)
+    readers.append(p)
+    p.add_argument("name", nargs="+")
     p = add("matchup", cmd_matchup)
+    readers.append(p)
     p.add_argument("lineup", help='"A, B, C, D, E"; add @2015-16 to pick a season')
     p.add_argument("versus", nargs="?")
+    for p in readers:
+        p.add_argument("--no-box", action="store_true",
+                       help="read the ratings written by `fit --no-box`")
     add("evaluate", cmd_evaluate, True).add_argument(
         "--quick", action="store_true", help="hold-out test only, two folds")
     add("explorer", cmd_explorer).add_argument("--out", type=Path, default=None)
@@ -261,11 +285,14 @@ def main(argv=None) -> int:
     add("all", cmd_all, True)
 
     a = parser.parse_args(argv)
+    if hasattr(sys.stdout, "reconfigure"):   # Windows pipes default to cp1252
+        sys.stdout.reconfigure(errors="replace" if sys.stdout.isatty() else None,
+                               encoding=None if sys.stdout.isatty() else "utf-8")
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     a.data_dir = a.data_dir or default_data_dir()
     try:
         return a.func(a)
-    except (FileNotFoundError, ValueError) as exc:
+    except (OSError, ValueError, RuntimeError) as exc:   # requests errors are OSErrors
         print(f"error: {exc}", file=sys.stderr)
         return 1
 

@@ -191,3 +191,59 @@ def test_duplicate_rows_are_dropped():
     i = rows.index(made)
     doubled = rows[: i + 1] + [made] + rows[i + 1:]
     assert parse_game(parse_v2("0042300405", doubled)).audit["score_diff"] == 0
+
+
+# --------------------------------------------- scrambled rows, found in the wild ---
+
+def _repaired(*events):
+    from fablerapm.events import _repair_order
+    return _repair_order(list(events))
+
+
+def test_held_ball_turnover_is_one_change_of_possession():
+    df, _ = game(shot(700, A, 1, True), Event(1, 690, JUMP, A, 11, 1, 2),
+                 Event(1, 688, TOV, B, 11, 1), shot(680, A, 1, True))
+    assert seq(df)[:3] == [("A", 2), ("B", 0), ("A", 2)]
+    assert df.tov[1] == 1 and len(df) == 4
+
+
+def test_reversed_free_throws_are_one_trip():
+    evs = _repaired(Event(1, 700, FOUL, B, 11, 1), ft(700, A, 1, True, 2, 2),
+                    ft(700, A, 1, True, 1, 2), shot(680, B, 11, True))
+    df, _ = game(*evs)
+    assert seq(df)[:2] == [("A", 2), ("B", 2)]
+
+
+def test_tip_in_listed_before_its_rebound():
+    made = _repaired(shot(700, A, 1, False), shot(699, A, 2, True), Event(1, 699, REB, A, 2),
+                     shot(680, B, 11, True))
+    df, p = game(*made)
+    assert seq(df)[:2] == [("A", 2), ("B", 2)] and df.oreb[0] == 1
+    missed = _repaired(shot(700, A, 1, False), shot(699, A, 2, False), Event(1, 699, REB, A, 2),
+                       Event(1, 697, REB, B, 11), shot(680, B, 11, True))
+    df, _ = game(*missed)
+    assert seq(df)[:2] == [("A", 0), ("B", 2)] and df.oreb[0] == 1
+
+
+def test_own_rebound_of_a_real_miss_is_left_alone():
+    evs = [shot(700, A, 1, False), Event(1, 698, REB, A, 1), shot(697, A, 1, True)]
+    assert _repaired(*evs) == evs
+
+
+@pytest.mark.parametrize("ft_sec", [699, 701])
+def test_and_one_off_by_a_second(ft_sec):
+    evs = sorted([shot(700, A, 1, True), Event(1, ft_sec, FOUL, B, 11, 1), ft(ft_sec, A, 1, True)],
+                 key=lambda e: -e.sec)
+    df, _ = game(*_repaired(*evs), shot(680, B, 11, True))
+    assert seq(df)[:2] == [("A", 3), ("B", 2)]
+
+
+def test_stored_counts_do_not_overflow(tmp_path):
+    """A starter's offensive plus defensive possessions exceed 127."""
+    from fablerapm.build import _shrink, load, season_dir
+    d = season_dir(tmp_path, "2020-21")
+    d.mkdir(parents=True)
+    _shrink(pd.DataFrame({"game_id": ["1"], "off_poss": [100], "def_poss": [100]})).to_parquet(
+        d / "box.parquet")
+    b = load(tmp_path, ["2020-21"], "box")
+    assert (b.off_poss + b.def_poss).iloc[0] == 200

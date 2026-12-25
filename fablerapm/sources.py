@@ -142,6 +142,16 @@ def player_list(data_dir: Path) -> dict[int, str]:
     return dict(zip(df["player_id"].astype(int), df["name"].astype(str)))
 
 
+def raw_files(data_dir: Path, season: str) -> dict[str, int]:
+    """Play-by-play files on disk for a season, with sizes. Recorded at build
+    time, so a season built from a partial download is rebuilt once the rest
+    arrives."""
+    raw = raw_dir(data_dir)
+    paths = [raw / f"{stem}.tar.xz" for _, stem in mirror_names(season)]
+    paths += sorted((raw / "live" / season).glob("*.json"))
+    return {p.name: p.stat().st_size for p in paths if p.exists()}
+
+
 def official_box(data_dir: Path, season: str) -> pd.DataFrame | None:
     """The league's official player box scores (downloaded once)."""
     end = season_end_year(season)
@@ -173,7 +183,7 @@ def season_feeds(data_dir: Path, season: str) -> dict[str, pd.DataFrame]:
     if live:
         rows = []
         for p in live:
-            game = json.loads(p.read_text())["game"]
+            game = json.loads(p.read_bytes())["game"]
             for a in game["actions"]:
                 rows.append([game["gameId"] if c == "gameId" else a.get(c)
                              for c in CDN_COLUMNS])

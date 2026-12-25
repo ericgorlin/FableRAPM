@@ -5,7 +5,7 @@ import pytest
 
 from fablerapm.dataset import FIXED, Moments
 from fablerapm.evaluate import cv_lambda, ridge
-from fablerapm.model import Hyper, Solver, fit, make_block, optimise, star_scales
+from fablerapm.model import Hyper, combine, fit, make_block, optimise, star_scales
 
 F = len(FIXED)
 
@@ -181,6 +181,36 @@ def test_uncertainty_is_calibrated():
                      / np.sqrt(C[0, 0] + C[1, 1] - 2 * C[0, 1]))
             z.append((f.deff[b.season][2] - 100 * d[2]) / np.sqrt(C[P + 2, P + 2]))
     assert 0.8 < np.std(z) < 1.2
+
+
+def test_uncertainty_includes_the_box_weights():
+    """Short fits learn box weights poorly; the +/- has to admit it."""
+    z = []
+    h = Hyper(2, 2, 0, 0.5, 0.5)
+    for seed in range(60):
+        rng = np.random.default_rng(seed)
+        beta = rng.normal(0, 0.03, 4)          # the prior the model assumes
+        blocks, truth, _ = world(rng, n_seasons=1, n=600, hyper=h, beta=beta)
+        f = fit(blocks, h, want_cov=True)
+        s = blocks[0].season
+        C, P = f.cov[s] * 1e4, len(truth[0][0])
+        i, j = np.argmax(f.off[s]), np.argmin(f.off[s])
+        z.append((f.off[s][i] - f.off[s][j] - 100 * (truth[0][0][i] - truth[0][0][j]))
+                 / np.sqrt(C[i, i] + C[j, j] - 2 * C[i, j]))
+    assert 0.8 < np.sqrt(np.mean(np.square(z))) < 1.25
+
+
+def test_combined_fit_keeps_each_sides_uncertainty():
+    rng = np.random.default_rng(8)
+    blocks, _, _ = world(rng, n_seasons=2, n=800)
+    a = fit(blocks, Hyper(4, 3, 0.3, 0.8, 0.7), want_cov=True)
+    b = fit(blocks, Hyper(4, 1, 0.3, 0.8, 0.7), want_cov=True)
+    c = combine(a, b)
+    s = blocks[0].season
+    p = len(a.off[s])
+    np.testing.assert_allclose(np.diag(c.cov[s])[:p], np.diag(a.cov[s])[:p])
+    np.testing.assert_allclose(np.diag(c.cov[s])[p:], np.diag(b.cov[s])[p:])
+    assert np.linalg.eigvalsh(c.cov[s]).min() > 0
 
 
 def test_optimiser_finds_the_right_scale():

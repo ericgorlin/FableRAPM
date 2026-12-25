@@ -6,8 +6,13 @@ floor:
 ``holdout``   hide a random fifth of games in every season, fit on the rest,
               predict the hidden ones; repeat for all five fifths.
 ``forecast``  fit on seasons up to s, predict every possession of season
-              s + 1 knowing only the lineups. No information from the future
-              enters anywhere, box weights included.
+              s + 1 knowing only the lineups.
+
+Ratings, box weights, shooting percentages and rookie levels only ever see
+the games they are allowed to. A few global constants (the five prior settings
+in ``ratings.LEARNED``, and the overlap and luck strengths) were set once using
+all seasons; relearning them without the scored games changes totals by about
+1%.
 
 Scores are log-likelihood gains in nats over a baseline that knows home
 court, margin and season but no players: gain = (SSE_0 - SSE) / (2 sigma^2).
@@ -165,6 +170,12 @@ def blocks_for(pr: Prepared, box: bool = True, hold: int | None = None,
     return out
 
 
+def _nuisance(m: Moments, rhs: np.ndarray) -> np.ndarray:
+    """Season-wide effects by least squares; a season without playoffs has an
+    all-zero column, so the plain inverse may not exist."""
+    return np.linalg.lstsq(m.A[-len(FIXED):, -len(FIXED):], rhs, rcond=None)[0]
+
+
 def _previous(pr: Prepared, t: int) -> np.ndarray:
     """Last season's plain RAPM, lined up with this season's columns."""
     s, q = pr.seasons[t], pr.seasons[t - 1]
@@ -224,7 +235,8 @@ def fit_model(pr: Prepared, hyper: Hyper, box: bool = True, luck: Luck | None = 
     if luck is not None:
         ys = [less(t, response(s, luck, hold)) if t in use else s.y
               for t, s in enumerate(pr.seasons)]
-        g = fit(blocks_for(with_response(pr, ys, use), box, hold, idx, carry, margin), hyper)
+        g = fit(blocks_for(with_response(pr, ys, use), box, hold, idx, carry, margin), hyper,
+                want_cov=want_cov)
         # each fit has its own arbitrary zero: put the defence on the first one's
         for t in use:
             s = pr.seasons[t]
@@ -260,7 +272,7 @@ def holdout(pr: Prepared, variants: dict[str, dict], seasons_scored: list[int] |
                 rows = np.flatnonzero(s.fold == k)
                 fm = [m for q, m in enumerate(pr.folds[t]) if q != k]
                 m = fm[0] + fm[1] + fm[2] + fm[3]
-                fx = np.linalg.solve(m.A[-len(FIXED):, -len(FIXED):], m.b[-len(FIXED):])
+                fx = _nuisance(m, m.b[-len(FIXED):])
                 base = s.fixed[rows] @ fx
                 if "ridge" in v:
                     p = len(s.pids)
@@ -278,7 +290,7 @@ def holdout(pr: Prepared, variants: dict[str, dict], seasons_scored: list[int] |
                     # box-only predictions need their own nuisance fit
                     r = m.b[-len(FIXED):] - m.A[-len(FIXED):, :2 * len(s.pids)] @ np.r_[
                         f.box_off[s.season], f.box_def[s.season]] / 100
-                    fx2 = np.linalg.solve(m.A[-len(FIXED):, -len(FIXED):], r)
+                    fx2 = _nuisance(m, r)
                     pred = pred + s.fixed[rows] @ (fx2 - f.fixed[s.season])
                 else:
                     pred = predict(s, rows, f.off[s.season], f.deff[s.season], f.fixed[s.season])
@@ -323,10 +335,17 @@ def project(pr: Prepared, f: Fit, t: int, past: list[int], hyper: Hyper, max_gap
 
 
 def rookie_level(pr: Prepared, f: Fit, past: list[int]) -> tuple[float, float]:
-    """Average rating (possession-weighted) of players in their first season."""
+    """Average rating (possession-weighted) of players in their first season.
+
+    Everybody in the first season on record looks like a newcomer, so that
+    season says nothing about real ones.
+    """
     num, den = np.zeros(2), 0.0
+    earliest = min(pr.first.values())
     for i in past:
         s = pr.seasons[i]
+        if _end(s) == earliest:
+            continue
         w = np.bincount(s.off.ravel(), minlength=len(s.pids)).astype(float)
         w *= np.array([pr.first.get(int(p)) == _end(s) for p in s.pids])
         num += [w @ f.off[s.season], w @ f.deff[s.season]]
@@ -365,8 +384,8 @@ def forecast(pr: Prepared, hyper: Hyper, hyper_no_box: Hyper, window: int = 8,
              ) -> tuple[dict[str, np.ndarray], pd.DataFrame]:
     """Predict each season from the ones before it.
 
-    Everything -- ratings, box weights, rookie level -- comes from earlier
-    seasons. Season-wide nuisance effects are refitted for every method.
+    Ratings, box weights and rookie level come from earlier seasons only.
+    Season-wide nuisance effects are refitted for every method.
     ``extra(t)`` may return more {name: (off, def, known)} to compare.
     """
     gains: dict[str, list] = {}
@@ -394,6 +413,9 @@ def forecast(pr: Prepared, hyper: Hyper, hyper_no_box: Hyper, window: int = 8,
         rows = np.arange(target.n)
         for name, (o, d) in cands.items():
             x = (o[target.off].sum(1) - d[target.deff].sum(1)) / 100
+            if name in fits and fits[name][1] is not None:
+                x = x + OVERLAP / 100 * overlap_shape(
+                    target, features(pr.history, t, list(range(N_FOLDS)), target.pids, past))
             xr = x - F @ (P @ x)
             g = score(target, rows, base + xr, base)
             gains.setdefault(name, []).append(g)
