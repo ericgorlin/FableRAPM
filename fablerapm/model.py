@@ -155,8 +155,8 @@ class Fit:
     def_shift: dict[str, float] = field(default_factory=dict)  # see evaluate.fit_model
     # points per possession already explained by lineup overlap, one per row
     overlap: dict[str, np.ndarray] = field(default_factory=dict)
-    # first-pass rating of every real player / 5, the input to the playoff lift
-    first_pass: dict[str, np.ndarray] = field(default_factory=dict)
+    # 0..1 per real player: how much of the playoff star boost he gets
+    stardom: dict[str, np.ndarray] = field(default_factory=dict)
 
 
 class _Chain:

@@ -4,9 +4,11 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from fablerapm.boxprior import FEATURES, LIFT, TRACKED, build_history, features
+from fablerapm.boxprior import FEATURES, TRACKED, build_history, features
 from fablerapm.dataset import FIXED, Season, fixed_effects, moments
-from fablerapm.evaluate import fit_model, plain, playoff_ratings, predict, prepare
+from fablerapm.evaluate import (
+    STAR_BOOST, fit_model, plain, playoff_ratings, predict, prepare, stardom,
+)
 from fablerapm.model import Hyper
 
 BOX = ["off_poss", "def_poss", "pts", "fg2a", "fg2m", "fg3a", "fg3m", "rima", "rimm", "fta",
@@ -83,30 +85,57 @@ def test_twins_have_no_box_score(league):
     Z = pr.feature(0)
     n = pr.seasons[0].n_real
     assert (Z[n:] == 0).all() and np.abs(Z[:n]).sum() > 0
-    assert (Z[:, FEATURES.index(LIFT)] == 0).all()
 
 
-def test_learns_that_gaps_widen_in_the_playoffs(league):
+def test_a_playoff_riser_is_found(league):
+    """One ordinary player is 12 points better in the playoffs, every year."""
     pr, skill = league
-    f = fit_model(pr, Hyper(4, 4, 0, 0.9, 0.9), overlap=0.0, luck=None)
-    k = len(FEATURES)
-    # truth: +5 points of rating is worth 0.8 x 5 = 4 more, split evenly
-    lift = 100 * (f.beta[k - 1] + f.beta[-1])
-    assert 2.5 < lift < 5.0
+    from fablerapm.evaluate import with_response
+    hero = 107
+    ys = []
+    for s in pr.seasons:
+        j = int(np.flatnonzero(s.pids == hero)[0])
+        ys.append(s.y + 0.12 * ((s.off == j).any(1) & s.playoffs))
+    lifted = with_response(pr, ys)
+    lifted.seasons = [type(s)(**{**s.__dict__, "y": y}) for s, y in zip(pr.seasons, ys)]
+    h = Hyper(8, 8, 0, 0.9, 0.9)
+    f = fit_model(lifted, h, overlap=0.0, luck=None)
+    before = fit_model(pr, h, overlap=0.0, luck=None)
     s = pr.seasons[-1]
     n = s.n_real
-    po = playoff_ratings(pr, f)[s.season]
-    truth = np.array([sum(skill[q]) for q in s.pids[:n]])
-    est = po[0] + po[1]
-    slope = np.polyfit(truth, est, 1)[0] / 100
-    base = np.polyfit(truth, f.off[s.season][:n] + f.deff[s.season][:n], 1)[0] / 100
-    assert slope > 1.35 * base
+    gain = lambda g: (playoff_ratings(lifted, g)[s.season][0] - g.off[s.season][:n])
+    change = gain(f) - gain(before)
+    assert s.pids[change.argmax()] == hero and change.max() > 2
     rows = np.flatnonzero(s.playoffs)
+    y = ys[-1][rows]
     full = predict(s, rows, f.off[s.season], f.deff[s.season], f.fixed[s.season])
-    flat_o, flat_d = f.off[s.season].copy(), f.deff[s.season].copy()
-    flat_o[n:] = flat_d[n:] = 0
-    flat = predict(s, rows, flat_o, flat_d, f.fixed[s.season])
-    assert np.mean((s.y[rows] - full) ** 2) < np.mean((s.y[rows] - flat) ** 2)
+    none = predict(s, rows, np.r_[f.off[s.season][:n], np.zeros(len(s.pids) - n)],
+                   np.r_[f.deff[s.season][:n], np.zeros(len(s.pids) - n)], f.fixed[s.season])
+    assert np.mean((y - full) ** 2) < np.mean((y - none) ** 2)
+
+
+def test_star_boost_goes_to_the_best_regulars_only():
+    total = np.arange(60.0)
+    time = np.full(60, 1000.0)
+    time[59] = 10                       # best rating, never plays
+    q = stardom(total, time)
+    assert q[59] == 0
+    assert (q[49:59] == 1).all() and (q[:29] == 0).all()
+    assert (np.diff(q[29:50]) >= 0).all()
+
+
+def test_playoff_rating_adds_the_boost(league):
+    pr, _ = league
+    f = fit_model(pr, Hyper(4, 4, 0, 0.9, 0.9), overlap=0.0, luck=None)
+    s = pr.seasons[0]
+    n = s.n_real
+    o, d = playoff_ratings(pr, f)[s.season]
+    q, k = f.stardom[s.season], s.twin
+    has = k >= 0
+    # whoever played in the playoffs: exactly regular self plus twin
+    np.testing.assert_allclose(o[has], (f.off[s.season][:n] + f.off[s.season][k])[has])
+    np.testing.assert_allclose(d[has], (f.deff[s.season][:n] + f.deff[s.season][k])[has])
+    assert q.max() == 1 and STAR_BOOST[0] > 0
 
 
 def test_tracking_stats_only_count_where_recorded():

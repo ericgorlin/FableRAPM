@@ -59,10 +59,7 @@ TRACKING = {
 FIRST_FULL_TRACKING = 2017      # first season (end year) with both kinds
 TRACKED = [c for cols in TRACKING.values() for c in cols]
 CROSS = [("usage_x_ast", "usage", "ast"), ("usage_sq", "usage", "usage")]
-# Filled in only for playoff twins, from a first-pass rating: how much the gaps
-# between players widen in the playoffs.
-LIFT = "playoff_lift"
-FEATURES = [r[0] for r in RATES] + ROLE + AGE + [c[0] for c in CROSS] + TRACKED + [LIFT]
+FEATURES = [r[0] for r in RATES] + ROLE + AGE + [c[0] for c in CROSS] + TRACKED
 # Prior sd of each weight, in points per possession per sd of the stat. New
 # tracking stats overlap heavily with the box score, so they start on a short
 # leash; looser settings made next-season forecasts worse.
@@ -233,7 +230,6 @@ def features(h: PlayerHistory, t: int, keep: list[int], pids: np.ndarray,
         out[name] = out[a] * out[c]
     for j, name in enumerate(TRACKED):
         out[name] = (_tracked_score(h, j, near, wt)[idx] if tracking else np.zeros(len(idx)))
-    out[LIFT] = np.zeros(len(idx))
-    Z = np.zeros((len(pids), len(FEATURES)))       # playoff twins start at zero
+    Z = np.zeros((len(pids), len(FEATURES)))       # playoff twins have no box score
     Z[real] = np.column_stack([out[f] for f in FEATURES])
     return Z
