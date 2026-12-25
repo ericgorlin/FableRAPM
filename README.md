@@ -91,6 +91,8 @@ real server yet, because it was unreachable from where this was built.
 3. **Lineup results** (`model.py`). One Bayesian model covers all 30 seasons.
    Each player's true level drifts from year to year, and possessions pull it
    away from the starting guess. How much to trust each source is learned.
+   Seasons inform each other in both directions, so a past rating uses
+   hindsight and the latest one can still shift.
 4. **Corrections** (`evaluate.fit_model`). Playing with a lead, opponents'
    three-point luck, and lineups with too many shot-takers.
 

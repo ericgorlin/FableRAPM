@@ -8,7 +8,7 @@
   },
   {
    "name": "Remember other seasons",
-   "why": "Skill carries over from year to year, so the seasons around this one count too, less the further away they are.",
+   "why": "Works in both directions: the seasons before and after this one count too, less the further away they are. So past ratings use hindsight, and the latest season can still shift as new ones are played. Off means this season alone.",
    "worth": "7.1% worse without it"
   },
   {
@@ -34,7 +34,7 @@
   },
   {
    "name": "Doubt small samples",
-   "why": "The less a player has played, the closer he stays to what his stats and past seasons suggest."
+   "why": "The less a player has played, the closer he stays to what his stats and other seasons suggest."
   },
   {
    "name": "Home court and playoffs",
