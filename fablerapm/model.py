@@ -1,678 +1,346 @@
-"""RAPM: weighted ridge regression on possession-level stint data.
+"""Dynamic Bayesian RAPM.
 
-Each stint row contributes one weighted observation:
-    y = points per 100 possessions scored by the offense lineup
-    x = indicators for the 5 offensive players (offense block) and the
-        5 defensive players (defense block)
-    weight = number of possessions
+Observation, for possession i of season s:
 
-The intercept (league-average offense) is unpenalized; player coefficients
-are shrunk toward zero (or toward an optional prior — the hook for adding a
-box-score prior or a second phase later). Ridge strength is chosen by
-game-grouped K-fold cross-validation by default.
+    points_i = mu_s + (home, playoffs, margin effects)_s
+               + sum(offence of the 5 attackers) - sum(defence of the 5 defenders)
+               + noise,                       noise ~ N(0, sigma_s^2)
 
-Sign conventions in the output:
-    ORAPM: points added per 100 offensive possessions (positive = good)
-    DRAPM: points prevented per 100 defensive possessions (positive = good)
-    RAPM = ORAPM + DRAPM
+Prior, for player p:
+
+    skill_{p,s} = box_{p,s} . beta + u_{p,s}
+    u_{p,s+1}   = rho * u_{p,s} + innovation        (offence and defence, 2-vector)
+
+``u`` is what lineups reveal beyond the box score. It is stationary with
+covariance S (offence sd, defence sd, their correlation) and persists from
+season to season with rho. Classic single-season RAPM is the special case
+beta = 0, rho = 0: ridge regression with lambda = sigma^2 / tau^2. Here the
+ridge penalty, the pull towards last season (and *next* season), and the box
+prior are all consequences of one likelihood, and all of their strengths are
+learned by maximising it.
+
+The posterior is Gaussian and exact. Players only meet inside a season and
+seasons only touch through the same player, so the precision matrix is block
+tridiagonal with ~1,000-wide blocks: thirty seasons solve in seconds.
 """
 
-import json
-import logging
+from __future__ import annotations
+
 from dataclasses import dataclass, field
-from pathlib import Path
 
 import numpy as np
-import pandas as pd
-from scipy import sparse
-from sklearn.linear_model import Ridge
-from sklearn.model_selection import GroupKFold
+from scipy.linalg import cho_factor, cho_solve
 
-from .config import results_dir, season_end_year, season_type_slug, stints_path
+from .dataset import FIXED, Moments
 
-logger = logging.getLogger(__name__)
-
-DEFAULT_LAMBDA_GRID = [25, 50, 100, 250, 500, 1000, 2500, 5000, 10000]
-
-
-def load_stints(
-    data_dir: Path, seasons: list[str], season_types: list[str]
-) -> pd.DataFrame:
-    """Load stored stint rows for the given seasons/types into one frame."""
-    frames = []
-    missing = []
-    for season in seasons:
-        for season_type in season_types:
-            path = stints_path(data_dir, season, season_type)
-            if not path.exists():
-                missing.append(f"{season} {season_type} ({path})")
-                continue
-            df = pd.read_parquet(path)
-            df["season"] = season
-            df["season_type"] = season_type
-            frames.append(df)
-    if missing:
-        raise FileNotFoundError(
-            "No stint data for: "
-            + "; ".join(missing)
-            + ". Run `fablerapm build` for these seasons first."
-        )
-    return pd.concat(frames, ignore_index=True)
+_LOOSE = 1e-8  # precision of the flat prior on nuisance effects
 
 
 @dataclass
-class Design:
-    X: sparse.csr_matrix
-    y: np.ndarray
-    weights: np.ndarray  # regression weights: possessions x optional multiplier
-    groups: np.ndarray  # game_id per row, for grouped CV
-    player_ids: list[int]  # column j = offense, column n_players + j = defense
-    off_poss: np.ndarray  # per player, raw (unweighted) possession counts
-    def_poss: np.ndarray
-    dropped_points: int  # points in rows with 0 possessions (orphaned technical FTs)
-    n_interactions: int = 0  # trailing dense columns (lineup talent terms)
-    interaction_info: dict | None = None  # standardization params for reuse
+class Hyper:
+    """Learned prior parameters. Standard deviations are points per 100."""
+
+    sd_o: float = 1.8
+    sd_d: float = 1.6
+    corr: float = 0.0
+    rho_o: float = 0.85
+    rho_d: float = 0.85
+
+    def cov(self) -> np.ndarray:
+        o, d = self.sd_o / 100, self.sd_d / 100
+        return np.array([[o * o, self.corr * o * d], [self.corr * o * d, d * d]])
+
+    def to_vec(self) -> np.ndarray:
+        return np.array([np.log(self.sd_o), np.log(self.sd_d), np.arctanh(self.corr),
+                         np.arctanh(self.rho_o), np.arctanh(self.rho_d)])
+
+    @classmethod
+    def from_vec(cls, v) -> "Hyper":
+        return cls(float(np.exp(v[0])), float(np.exp(v[1])), float(np.tanh(v[2])),
+                   float(np.tanh(v[3])), float(np.tanh(v[4])))
 
 
-# Convex functions of the lineup's positive talents. Diminishing returns =
-# concave production, so these enter with sign-constrained coefficients
-# (concavity is the only baked-in assumption); which shapes matter — pair
-# concentration vs overall talent level — is learned from data, separately
-# for offense and defense.
-INTERACTION_FEATURES = ["top2", "pairs", "total_sq"]
+@dataclass
+class Block:
+    """Everything the solver needs about one season."""
+
+    season: str
+    pids: np.ndarray
+    m: Moments
+    sigma2: float
+    Z: np.ndarray | None = None      # (p, k) features used for the point estimate
+    # cross-fitted products: each fold's possessions see features computed
+    # from the OTHER folds, so a hot shooting night cannot both raise a
+    # player's box score and be "explained" by it
+    WZ: np.ndarray | None = None     # W' W Zfull, (2p+f, 2k)
+    ZZ: np.ndarray | None = None     # (2k, 2k)
+    Zb: np.ndarray | None = None     # (2k,)
 
 
-def _concentration_features(
-    lineups: np.ndarray,
-    talent: dict,
-    idx: int,
-    w: np.ndarray,
-    info: list[dict] | None = None,
-) -> tuple[np.ndarray, list[dict]]:
-    """Standardized convex talent-concentration features for one side.
+def make_block(season, pids, m: Moments, Z=None, fold_moments=None, fold_Z=None) -> Block:
+    yhat = np.linalg.solve(m.A[-len(FIXED):, -len(FIXED):] + _LOOSE * np.eye(len(FIXED)),
+                           m.b[-len(FIXED):])
+    sigma2 = (m.yy - yhat @ m.b[-len(FIXED):]) / m.n
+    blk = Block(season, np.asarray(pids), m, sigma2, Z)
+    if Z is not None:
+        p, k = Z.shape
+        blk.WZ = np.zeros((len(m.b), 2 * k))
+        blk.ZZ = np.zeros((2 * k, 2 * k))
+        blk.Zb = np.zeros(2 * k)
+        for mf, zf in zip(fold_moments, fold_Z):
+            AZ = np.hstack([mf.A[:, :p] @ zf, mf.A[:, p:2 * p] @ zf])
+            blk.WZ += AZ
+            blk.ZZ += np.vstack([zf.T @ AZ[:p], zf.T @ AZ[p:2 * p]])
+            blk.Zb += np.r_[zf.T @ mf.b[:p], zf.T @ mf.b[p:2 * p]]
+    return blk
 
-    top2:     product of the two largest positive talents (two creators
-              sharing the floor)
-    pairs:    sum of all pairwise positive-talent products (overall
-              concentration)
-    total_sq: squared summed positive talent (curvature in total talent)
+
+@dataclass
+class Fit:
+    hyper: Hyper
+    seasons: list[str]
+    pids: dict[str, np.ndarray]
+    off: dict[str, np.ndarray]           # points per 100, higher is better
+    deff: dict[str, np.ndarray]
+    fixed: dict[str, np.ndarray]         # points per possession
+    beta: np.ndarray | None = None       # (2k,) per possession
+    box_off: dict[str, np.ndarray] = field(default_factory=dict)
+    box_def: dict[str, np.ndarray] = field(default_factory=dict)
+    cov: dict[str, np.ndarray] = field(default_factory=dict)  # (2p, 2p) per-possession units
+    loglik: float = np.nan
+
+
+class _Chain:
+    """Links between consecutive seasons, with filler states for gap years."""
+
+    def __init__(self, blocks: list[Block]):
+        seen: dict[int, list[int]] = {}
+        for t, b in enumerate(blocks):
+            for p in b.pids:
+                seen.setdefault(int(p), []).append(t)
+        extra: list[list[int]] = [[] for _ in blocks]
+        for p, ts in seen.items():
+            for a, c in zip(ts, ts[1:]):
+                for t in range(a + 1, c):
+                    extra[t].append(p)
+        self.ids = [np.r_[b.pids, np.array(e, dtype=b.pids.dtype)] for b, e in zip(blocks, extra)]
+        self.links = []       # (rows in t, rows in t+1) of the same player
+        where = [{int(p): i for i, p in enumerate(ids)} for ids in self.ids]
+        for t in range(len(blocks) - 1):
+            both = [(i, where[t + 1][p]) for p, i in where[t].items() if p in where[t + 1]]
+            a = np.array(both, dtype=np.int64).reshape(-1, 2)
+            self.links.append((a[:, 0], a[:, 1]))
+
+
+def _prior_blocks(chain: _Chain, h: Hyper, f: int):
+    """Prior precision: diagonal blocks, off-diagonal pieces, log-determinant."""
+    S = h.cov()
+    F = np.diag([h.rho_o, h.rho_d])
+    Q = S - F @ S @ F.T
+    Si, Qi = np.linalg.inv(S), np.linalg.inv(Q)
+    fwd = F.T @ Qi @ F
+    off = -F.T @ Qi            # coupling (t, t+1)
+    ldS, ldQ = np.linalg.slogdet(Si)[1], np.linalg.slogdet(Qi)[1]
+    diags, logdet = [], 0.0
+    T = len(chain.ids)
+    for t in range(T):
+        n = len(chain.ids[t])
+        has_prev = np.zeros(n, bool)
+        has_next = np.zeros(n, bool)
+        if t > 0:
+            has_prev[chain.links[t - 1][1]] = True
+        if t < T - 1:
+            has_next[chain.links[t][0]] = True
+        logdet += has_prev.sum() * ldQ + (~has_prev).sum() * ldS
+        diags.append([[np.where(has_prev, Qi[i, j], Si[i, j]) + has_next * fwd[i, j]
+                       for j in range(2)] for i in range(2)])
+    return diags, off, logdet
+
+
+class Solver:
+    """Block-Cholesky of the posterior precision for one set of hyperparameters."""
+
+    def __init__(self, blocks: list[Block], hyper: Hyper):
+        self.blocks, self.h = blocks, hyper
+        self.chain = _Chain(blocks)
+        f = self.f = len(FIXED)
+        diags, off, self.prior_logdet = _prior_blocks(self.chain, hyper, f)
+        self.off = off
+        self.maps = []
+        self.chol = []
+        self.logdet = 0.0
+        prev_G = None
+        for t, b in enumerate(blocks):
+            p, n = len(b.pids), len(self.chain.ids[t])
+            dim = 2 * n + f
+            # layout: [offence n | defence n | fixed f]
+            where = np.r_[np.arange(p), n + np.arange(p), 2 * n + np.arange(f)]
+            self.maps.append(where)
+            K = np.zeros((dim, dim))
+            K[np.ix_(where, where)] = b.m.A / b.sigma2
+            d = diags[t]
+            i = np.arange(n)
+            for a in range(2):
+                for c in range(2):
+                    K[a * n + i, c * n + i] += d[a][c]
+            K[2 * n + np.arange(f), 2 * n + np.arange(f)] += _LOOSE
+            if prev_G is not None:
+                K -= prev_G
+            cf = cho_factor(K, lower=True, check_finite=False)
+            self.chol.append(cf)
+            self.logdet += 2 * np.log(np.diag(cf[0])).sum()
+            prev_G = None
+            if t < len(blocks) - 1:
+                C = self._coupling(t)
+                V = cho_solve(cf, C, check_finite=False)
+                self._store(t, V)
+                prev_G = C.T @ V
+        # flat-prior normalisation of the nuisance effects is constant: skip
+
+    def _store(self, t, V):
+        if not hasattr(self, "V"):
+            self.V = {}
+        self.V[t] = V          # inv(K_t) C_t
+
+    def _coupling(self, t) -> np.ndarray:
+        n, m = len(self.chain.ids[t]), len(self.chain.ids[t + 1])
+        C = np.zeros((2 * n + self.f, 2 * m + self.f))
+        a, c = self.chain.links[t]
+        for i in range(2):
+            for j in range(2):
+                C[i * n + a, j * m + c] = self.off[i, j]
+        return C
+
+    def expand(self, t, v):
+        """Data-space vector/matrix (2p+f, ...) -> solver layout."""
+        dim = 2 * len(self.chain.ids[t]) + self.f
+        out = np.zeros((dim,) + v.shape[1:])
+        out[self.maps[t]] = v
+        return out
+
+    def solve(self, rhs: list[np.ndarray]) -> list[np.ndarray]:
+        T = len(rhs)
+        r = [rhs[0]]
+        for t in range(1, T):
+            r.append(rhs[t] - self.V[t - 1].T @ r[t - 1])
+        x = [None] * T
+        x[-1] = cho_solve(self.chol[-1], r[-1], check_finite=False)
+        for t in range(T - 2, -1, -1):
+            x[t] = cho_solve(self.chol[t], r[t], check_finite=False) - self.V[t] @ x[t + 1]
+        return x
+
+    def marginal_cov(self) -> list[np.ndarray]:
+        """Posterior covariance of each season's block (diagonal of the inverse)."""
+        T = len(self.chol)
+        out = [None] * T
+        dim = self.chol[-1][0].shape[0]
+        out[-1] = cho_solve(self.chol[-1], np.eye(dim), check_finite=False)
+        for t in range(T - 2, -1, -1):
+            dim = self.chol[t][0].shape[0]
+            out[t] = (cho_solve(self.chol[t], np.eye(dim), check_finite=False)
+                      + self.V[t] @ out[t + 1] @ self.V[t].T)
+        return out
+
+
+BETA_SD = 0.03  # weak prior on box coefficients: 3 pts/100 per 1 sd of a stat
+
+
+def fit(blocks: list[Block], hyper: Hyper, want_cov: bool = False,
+        beta: np.ndarray | None = None) -> Fit:
+    """Posterior means (and optionally covariances) given hyperparameters.
+
+    ``beta`` fixes the box weights instead of estimating them -- used when
+    forecasting, where weights must come from earlier seasons only.
     """
-    raw = np.empty((len(lineups), len(INTERACTION_FEATURES)))
-    for i, lineup in enumerate(lineups):
-        t = sorted(
-            (max(talent.get(int(p), (0.0, 0.0))[idx], 0.0) for p in lineup.split("-")),
-            reverse=True,
-        )
-        total = sum(t)
-        raw[i, 0] = t[0] * t[1]
-        raw[i, 1] = (total * total - sum(x * x for x in t)) / 2.0
-        raw[i, 2] = total * total
-    if info is None:
-        info = []
-        for j in range(raw.shape[1]):
-            m = float(np.average(raw[:, j], weights=w))
-            s = float(np.sqrt(np.average((raw[:, j] - m) ** 2, weights=w))) or 1.0
-            info.append({"m": m, "s": s})
-    for j, p in enumerate(info):
-        raw[:, j] = (raw[:, j] - p["m"]) / p["s"]
-    return raw, info
+    sv = Solver(blocks, hyper)
+    use_box = blocks[0].Z is not None
+    rhs = [sv.expand(t, b.m.b / b.sigma2) for t, b in enumerate(blocks)]
+    quad = sum(b.m.yy / b.sigma2 for b in blocks)
+    ll = -0.5 * (sum(b.m.n * np.log(b.sigma2) for b in blocks) + sv.logdet - sv.prior_logdet)
 
-
-def _parse_lineup(lineup: str) -> list[int]:
-    return [int(p) for p in lineup.split("-")]
-
-
-def build_design(
-    stints: pd.DataFrame, interaction_talent: dict | None = None
-) -> Design:
-    zero_poss = stints["poss"] == 0
-    dropped_points = int(stints.loc[zero_poss, "points"].sum())
-    if dropped_points:
-        logger.info(
-            "Dropping %d rows with 0 possessions (%d orphaned points, "
-            "e.g. technical FTs with no matching lineup possession)",
-            int(zero_poss.sum()), dropped_points,
-        )
-    stints = stints.loc[~zero_poss].reset_index(drop=True)
-
-    player_ids = sorted(
-        {p for lineup in stints["off_lineup"] for p in _parse_lineup(lineup)}
-        | {p for lineup in stints["def_lineup"] for p in _parse_lineup(lineup)}
-    )
-    col = {pid: j for j, pid in enumerate(player_ids)}
-    n_players = len(player_ids)
-    n_rows = len(stints)
-
-    data = np.ones(n_rows * 10, dtype=np.float64)
-    indices = np.empty(n_rows * 10, dtype=np.int64)
-    indptr = np.arange(0, n_rows * 10 + 1, 10, dtype=np.int64)
-    off_lineups = stints["off_lineup"].to_numpy()
-    def_lineups = stints["def_lineup"].to_numpy()
-    for i in range(n_rows):
-        offs = [col[p] for p in _parse_lineup(off_lineups[i])]
-        defs = [n_players + col[p] for p in _parse_lineup(def_lineups[i])]
-        indices[i * 10 : i * 10 + 10] = offs + defs
-    X = sparse.csr_matrix(
-        (data, indices, indptr), shape=(n_rows, 2 * n_players)
-    )
-
-    poss = stints["poss"].to_numpy(dtype=np.float64)
-    points = stints["points"].to_numpy(dtype=np.float64)
-    y = 100.0 * points / poss
-    # regression weights may carry decay / season-type multipliers; player
-    # possession counts stay raw so the output columns remain exact tallies
-    if "weight_mult" in stints:
-        weights = poss * stints["weight_mult"].to_numpy(dtype=np.float64)
+    if use_box:
+        k2 = blocks[0].ZZ.shape[0]
+        R = [sv.expand(t, b.WZ / b.sigma2) for t, b in enumerate(blocks)]
+        sol = sv.solve([np.column_stack([r, M]) for r, M in zip(rhs, R)])
+        x0 = [s[:, 0] for s in sol]
+        if beta is None:
+            H = sum(b.ZZ / b.sigma2 for b in blocks) + np.eye(k2) / BETA_SD ** 2
+            g = sum(b.Zb / b.sigma2 for b in blocks)
+            for M, s in zip(R, sol):
+                H -= M.T @ s[:, 1:]
+                g -= M.T @ s[:, 0]
+            H = (H + H.T) / 2
+            beta = np.linalg.solve(H, g)
+            ll += 0.5 * g @ beta - 0.5 * np.linalg.slogdet(H * BETA_SD ** 2)[1]
+        ll += 0.5 * (sum(r @ x for r, x in zip(rhs, x0)) - quad)
+        # Point estimate: beta was learned cross-fitted, but is applied to
+        # features from all the games at hand.
+        k = k2 // 2
+        rhs2 = []
+        for t, b in enumerate(blocks):
+            p = len(b.pids)
+            prior = np.r_[b.Z @ beta[:k], b.Z @ beta[k:]]
+            rhs2.append(sv.expand(t, (b.m.b - b.m.A[:, :2 * p] @ prior) / b.sigma2))
+        x = sv.solve(rhs2)
     else:
-        weights = poss
+        x = sv.solve(rhs)
+        ll += 0.5 * (sum(r @ v for r, v in zip(rhs, x)) - quad)
 
-    poss_by_col = np.asarray(X.multiply(poss[:, None]).sum(axis=0)).ravel()
-
-    n_interactions = 0
-    interaction_info = None
-    if interaction_talent is not None:
-        F_off, p_off = _concentration_features(
-            off_lineups, interaction_talent, 0, weights
-        )
-        F_def, p_def = _concentration_features(
-            def_lineups, interaction_talent, 1, weights
-        )
-        X = sparse.hstack(
-            [X, sparse.csr_matrix(np.hstack([F_off, F_def]))], format="csr"
-        )
-        n_interactions = F_off.shape[1] + F_def.shape[1]
-        interaction_info = {"off": p_off, "def": p_def}
-
-    return Design(
-        X=X,
-        y=y,
-        weights=weights,
-        groups=stints["game_id"].to_numpy(),
-        player_ids=player_ids,
-        off_poss=poss_by_col[:n_players],
-        def_poss=poss_by_col[n_players:],
-        dropped_points=dropped_points,
-        n_interactions=n_interactions,
-        interaction_info=interaction_info,
-    )
+    out = Fit(hyper, [b.season for b in blocks], {}, {}, {}, {}, beta, loglik=float(ll))
+    covs = sv.marginal_cov() if want_cov else None
+    for t, b in enumerate(blocks):
+        p, n = len(b.pids), len(sv.chain.ids[t])
+        o, d = x[t][:p].copy(), x[t][n:n + p].copy()
+        if use_box:
+            k = len(beta) // 2
+            bo, bd = b.Z @ beta[:k], b.Z @ beta[k:]
+            out.box_off[b.season], out.box_def[b.season] = 100 * bo, 100 * bd
+            o += bo
+            d += bd
+        out.pids[b.season] = b.pids
+        out.off[b.season], out.deff[b.season] = 100 * o, 100 * d
+        out.fixed[b.season] = x[t][2 * n:]
+        if want_cov:
+            i = np.r_[np.arange(p), n + np.arange(p)]
+            out.cov[b.season] = covs[t][np.ix_(i, i)]
+    return out
 
 
-def _apply_weight_multipliers(
-    stints: pd.DataFrame,
-    decay: float = 1.0,
-    playoff_weight: float = 1.0,
-    garbage_weight: float = 1.0,
-) -> pd.DataFrame:
-    """Attach a weight_mult column and drop zero-weight rows."""
-    if decay == 1.0 and playoff_weight == 1.0 and garbage_weight == 1.0:
-        return stints
-    mult = np.ones(len(stints))
-    if decay != 1.0:
-        if "season" not in stints:
-            raise ValueError("decay requires a 'season' column in stints")
-        end_years = stints["season"].map(season_end_year)
-        mult *= float(decay) ** (end_years.max() - end_years).to_numpy(dtype=float)
-    if playoff_weight != 1.0:
-        if "season_type" not in stints:
-            raise ValueError(
-                "playoff_weight requires a 'season_type' column in stints"
-            )
-        # only meaningful when types are mixed; in a single-type fit a
-        # uniform multiplier would just distort the effective lambda
-        if stints["season_type"].nunique() > 1:
-            mult *= np.where(
-                stints["season_type"] == "Regular Season",
-                1.0,
-                float(playoff_weight),
-            )
-    if garbage_weight != 1.0:
-        if "garbage" not in stints:
-            raise ValueError(
-                "garbage_weight requires a 'garbage' column: re-parse "
-                "stints (delete data/stints, re-run `fablerapm build` — "
-                "the raw cache makes this offline and fast)"
-            )
-        mult *= np.where(
-            stints["garbage"].to_numpy(dtype=bool), float(garbage_weight), 1.0
-        )
-    stints = stints.assign(weight_mult=mult)
-    keep = stints["weight_mult"] > 0
-    if not keep.all():
-        stints = stints.loc[keep].reset_index(drop=True)
-    return stints
+def optimise(blocks: list[Block], start: Hyper | None = None, tie_seasons: bool = True,
+             max_evals: int = 120, log=None) -> tuple[Hyper, float]:
+    """Maximise the marginal likelihood over the prior parameters.
 
-
-def _ridge(lam: float) -> Ridge:
-    return Ridge(alpha=lam, fit_intercept=True, solver="sparse_cg", tol=1e-8)
-
-
-def _weighted_mse(y_true, y_pred, w) -> float:
-    return float(np.average((y_true - y_pred) ** 2, weights=w))
-
-
-def cross_validate_lambda(
-    design: Design,
-    lambdas=DEFAULT_LAMBDA_GRID,
-    n_folds: int = 5,
-    y: np.ndarray | None = None,
-) -> tuple[float, list[dict]]:
-    """Pick ridge strength by game-grouped K-fold CV (weighted MSE).
-
-    ``y`` overrides ``design.y`` so prior-adjusted fits select lambda for
-    the problem actually being solved (residuals around the prior), not
-    for a zero-centered fit.
+    ``tie_seasons=False`` pins rho at 0: independent seasons, i.e. plain RAPM
+    with an optimally chosen ridge penalty.
     """
-    if y is None:
-        y = design.y
-    n_groups = len(np.unique(design.groups))
-    n_folds = min(n_folds, n_groups)
-    if n_folds < 2:
-        raise ValueError("Need at least 2 games for cross-validation")
-    folds = list(
-        GroupKFold(n_splits=n_folds).split(design.X, design.y, design.groups)
-    )
-    table = []
-    for lam in lambdas:
-        fold_mse = []
-        for train_idx, val_idx in folds:
-            model = _ridge(lam)
-            model.fit(
-                design.X[train_idx],
-                y[train_idx],
-                sample_weight=design.weights[train_idx],
-            )
-            pred = model.predict(design.X[val_idx])
-            fold_mse.append(
-                _weighted_mse(y[val_idx], pred, design.weights[val_idx])
-            )
-        table.append({"lambda": lam, "cv_mse": float(np.mean(fold_mse))})
-        logger.info("lambda=%g: CV weighted MSE=%.4f", lam, table[-1]["cv_mse"])
-    best = min(table, key=lambda r: r["cv_mse"])
-    return best["lambda"], table
+    from scipy.optimize import minimize
 
+    start = start or Hyper()
+    v0 = start.to_vec()
+    free = np.arange(5) if tie_seasons else np.arange(3)
+    if not tie_seasons:
+        v0[3:] = 0.0
+    evals = 0
 
-@dataclass
-class RapmResult:
-    players: pd.DataFrame
-    meta: dict = field(default_factory=dict)
+    def nll(z):
+        nonlocal evals
+        evals += 1
+        v = v0.copy()
+        v[free] = z
+        if np.any(np.abs(v[2:]) > 4):
+            return 1e12
+        h = Hyper.from_vec(v)
+        try:
+            val = -fit(blocks, h).loglik
+        except np.linalg.LinAlgError:
+            return 1e12
+        if log:
+            log(f"{evals:3d} {-val:.2f} {h}")
+        return val
 
-
-def fit_rapm(
-    stints: pd.DataFrame,
-    lam: float | str = "cv",
-    lambdas=DEFAULT_LAMBDA_GRID,
-    n_folds: int = 5,
-    prior: dict[int, tuple[float, float]] | None = None,
-    decay: float = 1.0,
-    playoff_weight: float = 1.0,
-    garbage_weight: float = 1.0,
-) -> RapmResult:
-    """Fit RAPM on stint rows.
-
-    ``prior`` optionally maps player_id -> (orapm_prior, drapm_prior) in
-    per-100 units (DRAPM prior in positive-is-good convention). Coefficients
-    are shrunk toward the prior instead of zero; players missing from the
-    prior shrink toward 0.
-
-    ``decay`` down-weights older seasons in pooled multi-season fits: a
-    stint's weight is multiplied by decay ** (years before the most recent
-    season in the data). 1.0 (default) weights all seasons equally.
-
-    ``playoff_weight`` multiplies the weight of non-regular-season stints
-    when season types are pooled (1.0 = no adjustment).
-
-    ``garbage_weight`` multiplies the weight of garbage-time stints
-    (see stints.GARBAGE_TIERS): 1.0 keeps them, 0.0 drops them entirely,
-    values in between downweight.
-    """
-    stints = _apply_weight_multipliers(stints, decay, playoff_weight, garbage_weight)
-    design = build_design(stints)
-    n_players = len(design.player_ids)
-
-    y = design.y
-    prior_vec = np.zeros(2 * n_players)
-    if prior:
-        for j, pid in enumerate(design.player_ids):
-            if pid in prior:
-                o, d = prior[pid]
-                prior_vec[j] = o
-                # defense columns measure impact on opponent scoring
-                # (positive = bad), so flip the positive-is-good prior
-                prior_vec[n_players + j] = -d
-        y = y - design.X @ prior_vec
-
-    cv_table = None
-    if lam == "cv":
-        lam, cv_table = cross_validate_lambda(design, lambdas, n_folds, y=y)
-
-    model = _ridge(float(lam))
-    model.fit(design.X, y, sample_weight=design.weights)
-    coef = model.coef_ + prior_vec
-
-    orapm = coef[:n_players]
-    drapm = -coef[n_players : 2 * n_players]  # flip so positive = good defense
-    players = pd.DataFrame(
-        {
-            "player_id": design.player_ids,
-            "orapm": orapm,
-            "drapm": drapm,
-            "rapm": orapm + drapm,
-            "off_poss": design.off_poss,
-            "def_poss": design.def_poss,
-        }
-    ).sort_values("rapm", ascending=False, ignore_index=True)
-
-    total_poss = float(design.weights.sum())
-    meta = {
-        "lambda": float(lam),
-        "cv": cv_table,
-        "n_stint_rows": int(design.X.shape[0]),
-        "n_players": n_players,
-        "n_games": int(len(np.unique(design.groups))),
-        "total_possessions": total_poss,
-        "avg_points_per_100": float(np.average(design.y, weights=design.weights)),
-        "intercept": float(model.intercept_),
-        "dropped_orphan_points": design.dropped_points,
-        "prior": "custom" if prior else None,
-        "decay": decay,
-        "playoff_weight": playoff_weight,
-        "garbage_weight": garbage_weight,
-    }
-    return RapmResult(players=players, meta=meta)
-
-
-def fit_interaction_rapm(
-    stints: pd.DataFrame,
-    lam: float | str = "cv",
-    prior: dict[int, tuple[float, float]] | None = None,
-    decay: float = 1.0,
-    playoff_weight: float = 1.0,
-    garbage_weight: float = 1.0,
-    offense_curvature: str = "diminishing",
-    defense_curvature: str = "diminishing",
-) -> RapmResult:
-    """Nonlinear two-phase RAPM (diminishing returns on stacked lineups).
-
-    ``offense_curvature`` / ``defense_curvature`` control the sign
-    constraints on each side's concentration terms: "diminishing" (concave
-    only — offense gammas <= 0 in points-scored terms, defense gammas >= 0
-    in points-allowed terms), "free" (either sign), or "none" (terms off).
-
-    Defaults are "diminishing" as *robustness*, not dogma: in controlled
-    synthetic tests the unconstrained estimate is biased toward fake
-    convexity (ridge under-predicts talented lineups, and a dense feature
-    is a penalty-cheap substitute for many shrunk player coefficients), and
-    the three basis features are collinear, so free-signed least squares
-    also produces large offsetting coefficients. A free fit can *predict*
-    better while corrupting *attribution* — arbitrate with evaluate, and
-    treat free-signed gammas with suspicion unless they replicate across
-    seasons/seeds. Offense has a hard saturation mechanism (one ball, usage
-    capped at 100%); defense arguably has weakest-link dynamics instead, so
-    "free" is most defensible there.
-
-    Phase one is a plain linear RAPM. Its residuals are then regressed on
-    two curvature features — positive-part-squared standardized sums of
-    phase-one lineup talent (offense and defense) — and finally the player
-    coefficients are re-fit against the curvature-adjusted target.
-
-    Methodological details, all load-bearing (each earlier variant failed a
-    controlled synthetic test):
-
-    - The concentration feature is the standardized product of the two
-      largest positive talents in the lineup — high only when two creators
-      share the floor. Squared/summed total-talent features are also high
-      for a lone star's lineups, whose residuals have the opposite sign,
-      cancelling the signal.
-    - Player coefficients are *anchored* (shrunk toward) the linear
-      two-phase estimates while gamma is fit jointly by alternation. The
-      anchor breaks the credit-assignment tie: without it, ridge lets one
-      dense feature act as a penalty-cheap substitute for many shrunk
-      player coefficients and gamma comes out positive (a pure shrinkage
-      artifact); with it, the stacked-row shortfall must flow to gamma.
-    - Signs are clamped to the diminishing-returns hypothesis (offense
-      gamma <= 0, defense gamma >= 0 in points-allowed terms): if the data
-      shows no concavity, gamma clamps to zero and the result degrades
-      gracefully to the linear two-phase fit — the correction can give
-      stars back their stacking penalty, never take credit from them.
-    """
-    stints = _apply_weight_multipliers(stints, decay, playoff_weight, garbage_weight)
-    phase1 = fit_rapm(stints, lam=lam)
-    lam2 = phase1.meta["lambda"]
-    phase1_prior = {
-        int(r.player_id): (float(r.orapm), float(r.drapm))
-        for r in phase1.players.itertuples()
-    }
-    # linear two-phase: shrink toward phase one to undo star compression
-    phase2 = fit_rapm(stints, lam=lam2, prior=phase1_prior)
-    talent = {
-        int(r.player_id): (float(r.orapm), float(r.drapm))
-        for r in phase2.players.itertuples()
-    }
-
-    design = build_design(stints, interaction_talent=talent)
-    n_players = len(design.player_ids)
-    n_feat = design.n_interactions // 2
-    X_lin = design.X[:, : 2 * n_players]
-    F = np.asarray(design.X[:, 2 * n_players :].todense())
-    W = design.weights
-    sw = np.sqrt(W)
-    # bounds encode the curvature hypotheses: offensive concentration can
-    # only subtract points (gamma <= 0); the defensive block's constraint
-    # is configurable (points-allowed terms: >= 0 diminishing, free, or 0)
-    inf = np.inf
-    # (lower, upper) per mode, in each side's natural sign convention:
-    # offense concave = gamma <= 0 (points scored), defense concave =
-    # gamma >= 0 (points allowed)
-    mode_bounds = {
-        "off": {
-            "diminishing": (-inf, 0.0),
-            "free": (-inf, inf),
-            "none": (-1e-12, 1e-12),
-        },
-        "def": {
-            "diminishing": (0.0, inf),
-            "free": (-inf, inf),
-            "none": (-1e-12, 1e-12),
-        },
-    }
-    for side, mode in (("off", offense_curvature), ("def", defense_curvature)):
-        if mode not in mode_bounds[side]:
-            raise ValueError(f"Unknown {side} curvature mode {mode!r}")
-    o_lb, o_ub = mode_bounds["off"][offense_curvature]
-    d_lb, d_ub = mode_bounds["def"][defense_curvature]
-    bounds = (
-        np.array([o_lb] * n_feat + [d_lb] * n_feat),
-        np.array([o_ub] * n_feat + [d_ub] * n_feat),
-    )
-    A = F * sw[:, None]
-
-    # anchor: user prior if given, else the decompressed phase-2 estimates
-    effective_prior = prior if prior is not None else talent
-    prior_vec = np.zeros(2 * n_players)
-    for j, pid in enumerate(design.player_ids):
-        if pid in effective_prior:
-            o, d = effective_prior[pid]
-            prior_vec[j] = o
-            prior_vec[n_players + j] = -d
-
-    from scipy.optimize import lsq_linear
-
-    gamma = np.zeros(2 * n_feat)
-    coef = prior_vec
-    intercept = 0.0
-    for _ in range(8):
-        model = _ridge(float(lam2))
-        model.fit(
-            X_lin, design.y - F @ gamma - X_lin @ prior_vec, sample_weight=W
-        )
-        coef = model.coef_ + prior_vec
-        intercept = float(model.intercept_)
-        # residual against the linear part only, so it still contains the
-        # F-explained variation; gamma is re-solved in full, not incremented
-        residual = design.y - intercept - X_lin @ coef
-        new_gamma = lsq_linear(A, residual * sw, bounds=bounds).x
-        if np.allclose(new_gamma, gamma, atol=1e-6):
-            gamma = new_gamma
-            break
-        gamma = new_gamma
-
-    orapm = coef[:n_players]
-    drapm = -coef[n_players:]
-    players = pd.DataFrame(
-        {
-            "player_id": design.player_ids,
-            "orapm": orapm,
-            "drapm": drapm,
-            "rapm": orapm + drapm,
-            "off_poss": design.off_poss,
-            "def_poss": design.def_poss,
-        }
-    ).sort_values("rapm", ascending=False, ignore_index=True)
-
-    meta = dict(phase1.meta)
-    meta.update(
-        {
-            "lambda": float(lam2),
-            "phase1_lambda": float(lam2),
-            "intercept": float(model.intercept_),
-            "prior": "custom" if prior else "phase2",
-            "interaction": {
-                # per-100 effect per 1 SD of each concentration feature;
-                # negative offense values = diminishing returns
-                "features": INTERACTION_FEATURES,
-                "offense_curvature": offense_curvature,
-                "defense_curvature": defense_curvature,
-                "gamma_off": {
-                    f: float(g) for f, g in zip(INTERACTION_FEATURES, gamma[:n_feat])
-                },
-                "gamma_def": {
-                    f: float(g) for f, g in zip(INTERACTION_FEATURES, gamma[n_feat:])
-                },
-                "info": design.interaction_info,
-                "talent": {
-                    str(pid): [round(o, 4), round(d, 4)]
-                    for pid, (o, d) in talent.items()
-                },
-            },
-        }
-    )
-    return RapmResult(players=players, meta=meta)
-
-
-def run_rapm(
-    data_dir: Path,
-    seasons: list[str],
-    season_types: list[str],
-    pool_seasons: bool = False,
-    combine_types: bool = False,
-    lam: float | str = "cv",
-    min_poss: float = 0,
-    fetch_names: bool = True,
-    out_dir: Path | None = None,
-    prior_kind: str = "none",
-    prior_scale: float = 1.0,
-    decay: float = 1.0,
-    playoff_weight: float = 1.0,
-    garbage_weight: float = 1.0,
-    interactions: bool = False,
-    offense_curvature: str = "diminishing",
-    defense_curvature: str = "diminishing",
-) -> list[Path]:
-    """Fit RAPM for each requested scope and write CSV + meta JSON.
-
-    Default scope is one output per (season, season type); ``pool_seasons``
-    pools all seasons into a single regression, ``combine_types`` pools
-    regular season + playoffs together.
-    """
-    from .names import get_player_names
-
-    out_dir = out_dir or results_dir(data_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
-
-    season_scopes = [seasons] if pool_seasons else [[s] for s in seasons]
-    type_scopes = [season_types] if combine_types else [[t] for t in season_types]
-
-    written = []
-    for scope_seasons in season_scopes:
-        for scope_types in type_scopes:
-            stints = load_stints(data_dir, scope_seasons, scope_types)
-            if stints.empty:
-                logger.warning(
-                    "No stint rows for %s %s; skipping", scope_seasons, scope_types
-                )
-                continue
-            if prior_kind == "two-phase":
-                from .prior import two_phase_prior
-
-                prior = two_phase_prior(stints, lam=lam, scale=prior_scale)
-            elif prior_kind == "spm":
-                from .prior import spm_prior
-
-                prior = spm_prior(data_dir, scope_seasons, scope_types)
-            elif prior_kind == "last-season":
-                from .prior import last_season_prior
-
-                prior = last_season_prior(
-                    data_dir, scope_seasons, scope_types,
-                    lam=lam, scale=prior_scale,
-                )
-            elif prior_kind == "none":
-                prior = None
-            else:
-                raise ValueError(f"Unknown prior kind {prior_kind!r}")
-            fit_kwargs = dict(
-                lam=lam, prior=prior, decay=decay,
-                playoff_weight=playoff_weight, garbage_weight=garbage_weight,
-            )
-            if interactions:
-                result = fit_interaction_rapm(
-                    stints,
-                    offense_curvature=offense_curvature,
-                    defense_curvature=defense_curvature,
-                    **fit_kwargs,
-                )
-            else:
-                result = fit_rapm(stints, **fit_kwargs)
-            result.meta["interactions"] = interactions
-            result.meta["prior"] = prior_kind
-            result.meta["prior_scale"] = (
-                prior_scale if prior_kind in ("two-phase", "last-season") else None
-            )
-            players = result.players
-
-            names = {}
-            if fetch_names:
-                names = get_player_names(
-                    data_dir,
-                    set(players["player_id"]),
-                    season=max(scope_seasons),
-                )
-            players.insert(
-                1, "player_name",
-                players["player_id"].map(lambda p: names.get(p, "")),
-            )
-            if min_poss > 0:
-                players = players[
-                    (players["off_poss"] + players["def_poss"]) / 2 >= min_poss
-                ].reset_index(drop=True)
-
-            season_label = (
-                scope_seasons[0]
-                if len(scope_seasons) == 1
-                else f"{scope_seasons[0]}_to_{scope_seasons[-1]}"
-            )
-            type_label = "_".join(season_type_slug(t) for t in scope_types)
-            base = f"rapm_{season_label.replace('-', '_')}_{type_label}"
-            if prior_kind != "none":
-                base += f"_{prior_kind.replace('-', '')}"
-            if interactions:
-                base += "_interactions"
-            csv_path = out_dir / f"{base}.csv"
-            players.to_csv(csv_path, index=False, float_format="%.3f")
-            meta = dict(result.meta)
-            meta["seasons"] = scope_seasons
-            meta["season_types"] = scope_types
-            (out_dir / f"{base}.meta.json").write_text(json.dumps(meta, indent=1))
-            logger.info("Wrote %s (%d players)", csv_path, len(players))
-            written.append(csv_path)
-    return written
+    simplex = np.vstack([v0[free]] + [v0[free] + 0.25 * e for e in np.eye(len(free))])
+    res = minimize(nll, v0[free], method="Nelder-Mead",
+                   options=dict(initial_simplex=simplex, maxfev=max_evals, xatol=0.01, fatol=0.1))
+    v = v0.copy()
+    v[free] = res.x
+    return Hyper.from_vec(v), -float(res.fun)
