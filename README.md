@@ -6,13 +6,20 @@ players are accounted for?**
 
 The statistic is called RAPM (regularised adjusted plus-minus). Ratings are in
 points per 100 possessions compared with an average player, split into offence
-and defence.
+and defence, for the regular season and for a playoff setting.
 
-- **37,983 games, 7.2 million possessions, no games lost to parsing.** The
+There are two versions, and they never share data:
+
+| Version | Seasons | Uses |
+|---|---|---|
+| `tracking` (default) | 2016-17 on | lineups, box scores, deflections and other tracking stats |
+| `box` | 1996-97 on | lineups and box scores |
+
+- **Every game since 1996-97, including the season in progress**, refreshed
+  daily. More than 38,000 games and 7 million possessions, none lost to parsing. The
   ten players on the floor are worked out for every possession, and checked
   against the NBA's official box scores.
-- **42% better than plain RAPM at predicting games it has never seen**, and
-  55% better at predicting a whole future season from the past.
+HEADLINE
 - **Every rating has a ±**, and the design choices that matter were tested on
   hidden games. [IDEAS.md](IDEAS.md) lists what was kept, what was parked, and
   why.
@@ -30,7 +37,7 @@ fablerapm all
 ```
 
 That downloads about 400 MB, parses 30 seasons, checks them, fits the model
-and builds the web page. Expect 10 to 15 minutes on a laptop, about half of it
+and builds the web page. Expect 20 to 30 minutes on a laptop, most of it
 spent on the page. Then:
 
 ```bash
@@ -38,7 +45,11 @@ fablerapm top 2025-26
 ```
 
 ```bash
-fablerapm top ever --by def
+fablerapm top 2024-25 --playoffs
+```
+
+```bash
+fablerapm top ever --by def --version box
 ```
 
 ```bash
@@ -54,30 +65,32 @@ Open `explorer/index.html` for the interactive version (your own build lands in
 player list, career curves, and a switch for each adjustment. Every
 combination of switches is a real refit.
 
-To add the current season's games so far (needs access to `cdn.nba.com`):
+To refresh the season in progress:
 
 ```bash
 fablerapm update
 ```
 
 A name shared by two players needs a season (`fablerapm player "mike
-james@2017-18"`). `update` follows the NBA's public live feed but has not been run against the
-real server yet, because it was unreachable from where this was built.
+james@2017-18" --version box`).
 
 ## What comes out
 
-`data/results/ratings.csv`, one row per player per season:
+`data/results/ratings_tracking.csv` and `ratings_box.csv`, one row per player per
+season:
 
 | Column | Meaning |
 |---|---|
 | `orapm`, `drapm`, `rapm` | offence, defence, total. Higher is better in all three |
 | `orapm_sd`, `drapm_sd`, `rapm_sd` | the ±. By the model's own reckoning, the true value is within it about two times in three |
 | `p_best` | chance he was the league's best that season, among regulars |
+| `playoff_orapm`, `playoff_drapm`, `playoff_rapm`, `playoff_sd` | the same for a playoff setting, for everybody, whether or not he got there |
+| `playoff_poss` | playoff possessions behind it that season, offence plus defence |
 | `box_orapm`, `box_drapm` | the starting guess, before looking at lineups |
 | `plain_orapm`, `plain_drapm`, `plain_rapm` | ordinary single-season RAPM, for comparison |
 | `points_added` | rating times possessions played |
 
-`data/results/model.json` has the learned settings and box-score weights.
+`data/results/model_*.json` have the learned settings and box-score weights.
 
 ## How it works
 
@@ -86,15 +99,20 @@ real server yet, because it was unreachable from where this was built.
    with ten players and the points scored. Free throws are credited to
    whoever was on the floor for the foul.
 2. **Starting guess** (`boxprior.py`). Shots, assists, steals, blocks, role
-   and age suggest how good each player is. His neighbouring seasons are
+   and age suggest how good each player is, plus deflections, contested shots,
+   drives and the like in the tracking version. His neighbouring seasons are
    blended in, so five games before an injury do not define a year.
-3. **Lineup results** (`model.py`). One Bayesian model covers all 30 seasons.
+3. **Lineup results** (`model.py`). One Bayesian model covers all seasons of a version.
    Each player's true level drifts from year to year, and possessions pull it
    away from the starting guess. How much to trust each source is learned.
    Seasons inform each other in both directions, so a past rating uses
    hindsight and the latest one can still shift.
 4. **Corrections** (`evaluate.fit_model`). Playing with a lead, opponents'
    three-point luck, and lineups with too many shot-takers.
+5. **Playoff rating** (`evaluate.playoff_ratings`). The league's best players
+   gain about 1.5 points in the playoffs beyond their regular rating. Everyone
+   also gets a personal adjustment from his own playoff possessions, trusted
+   only as far as their number allows.
 
 The model is exact, not simulated. Players only interact within a season and
 seasons only connect through the same player, so 7 million possessions reduce
@@ -120,14 +138,7 @@ two independent feeds gives the same ten players on more than 99.7% of possessio
 
 `fablerapm evaluate` reruns the comparison with other methods:
 
-| Method | Unseen games | A whole future season |
-|---|---|---|
-| **Full model** | **142** | **155** |
-| Full model without box scores | 129 | 143 |
-| Box score only | 113 | - |
-| RAPM leaning on last season | 108 | - |
-| Plain RAPM | 100 | 100 (121 using three seasons) |
-| Original two-phase RAPM | 87 | - |
+TABLE
 
 Plain RAPM is set to 100 in each column. It gets the home-court and score
 corrections here too, so this is a fair fight. A few global settings were
@@ -144,10 +155,13 @@ learned from all seasons; see the caveats in [IDEAS.md](IDEAS.md).
 
 ## Data
 
-Play-by-play comes from [shufinskiy/nba_data](https://github.com/shufinskiy/nba_data),
-birth dates and official box scores from
-[sportsdataverse](https://github.com/sportsdataverse/sportsdataverse-data), and
-player names from [nba_api](https://github.com/swar/nba_api). Everything is
+Data: [SportsDataverse](https://sportsdataverse.org), CC BY 4.0, for tracking and
+hustle stats, rosters, official box scores and the season in progress
+([releases](https://github.com/sportsdataverse/sportsdataverse-data)).
+
+Play-by-play up to 2025-26 comes from
+[shufinskiy/nba_data](https://github.com/shufinskiy/nba_data) and player names
+from [nba_api](https://github.com/swar/nba_api). Everything is
 stored under `data/`, which git ignores; set `FABLERAPM_DATA_DIR` or pass
 `--data-dir` to move it.
 

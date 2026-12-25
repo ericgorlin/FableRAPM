@@ -1,32 +1,4 @@
 {
- "measured": "2026-12-25, all 30 seasons, five rounds of hiding a fifth of the games",
- "switches": [
-  {
-   "name": "Start from the box score",
-   "why": "Before looking at lineups, guess from his stats, role and age. Lineup results then correct the guess.",
-   "worth": "8.8% worse without it"
-  },
-  {
-   "name": "Remember other seasons",
-   "why": "Works in both directions: the seasons before and after this one count too, less the further away they are. So past ratings use hindsight, and the latest season can still shift as new ones are played. Off means this season alone.",
-   "worth": "7.1% worse without it"
-  },
-  {
-   "name": "Correct for the score",
-   "why": "Teams ease off with a lead and push when behind. Without this, great players are punished for their own leads.",
-   "worth": "2.9% worse without it, and stars come out 0.6 too low instead of 0.2"
-  },
-  {
-   "name": "Forgive three-point luck",
-   "why": "Defenders barely control whether an opponent's three goes in, so half of that luck is taken out of their defence.",
-   "worth": "0.6% worse without it"
-  },
-  {
-   "name": "Account for overlapping scorers",
-   "why": "Five players who all need the ball score a bit less than the sum of their parts. That shortfall is not blamed on any of them.",
-   "worth": "0.3% worse without it"
-  }
- ],
  "always": [
   {
    "name": "Who else was on the floor",
@@ -37,46 +9,30 @@
    "why": "The less a player has played, the closer he stays to what his stats and other seasons suggest."
   },
   {
-   "name": "Home court and playoffs",
-   "why": "Both shift scoring for everybody and are taken out."
-  }
- ],
- "headline": {
-  "title": "It predicts unseen games 42% better than plain RAPM",
-  "text": "Hide a fifth of all games, rate players on the rest, then predict every hidden possession from who was on the floor. Longer bars mean better predictions, with plain RAPM set to 100.",
-  "note": "Every method here gets the home court and score corrections. The hardest test is a whole future season using only the past: there the full model beats last year's plain RAPM by 55% and three-year RAPM by 28%."
- },
- "methods": [
-  {
-   "name": "Full model",
-   "value": 142,
-   "best": true
+   "name": "Playoff games count",
+   "why": "Every playoff possession counts the same as any other. The general change in scoring there is allowed for, so nobody's rating drops just for playing in May."
   },
   {
-   "name": "Full model without box scores",
-   "value": 129
+   "name": "Playoff rating: star boost",
+   "why": "The ten best players gain about 1.5 points in the playoffs beyond their regular rating, fading to nothing by the thirtieth. Measured on hidden playoff games."
   },
   {
-   "name": "Box score only",
-   "value": 113
-  },
-  {
-   "name": "RAPM leaning on last season",
-   "value": 108
-  },
-  {
-   "name": "Plain RAPM",
-   "value": 100
-  },
-  {
-   "name": "Original two-phase RAPM",
-   "value": 87
+   "name": "Playoff rating: his own record",
+   "why": "How he has done in his own playoffs, trusted only as far as the number of possessions allows."
   }
  ],
  "kept": [
   {
-   "name": "Two-phase, with a smarter first phase",
-   "text": "First estimate from box scores and other seasons, then correct with lineups. The original used the same games twice, so it learned nothing new."
+   "name": "Prior-informed RAPM",
+   "text": "Start from stats and other seasons, then let lineup results correct it. This is the standard modern recipe, not a two-phase trick."
+  },
+  {
+   "name": "A separate playoff rating",
+   "text": "Stars gain about 1.5 points per 100 in the playoffs beyond their regular rating. A first pass finds the stars, a second applies the boost."
+  },
+  {
+   "name": "Tracking stats, kept on a short leash",
+   "text": "A real but small gain, nearly half of it from deflections alone. Trusted freely, they made forecasts worse."
   },
   {
    "name": "One shared aging curve",
@@ -88,7 +44,7 @@
   },
   {
    "name": "Overlap of high-usage scorers",
-   "text": "Real: eight standard errors from zero, and absent in simulated leagues without it. But small. It moves no player by more than about a quarter of a point."
+   "text": "Real: eight standard errors from zero, and absent in simulated leagues without it. But small. It moves no regular by more than about a quarter of a point."
   },
   {
    "name": "Forgiving three-point luck, on defence only",
@@ -96,6 +52,18 @@
   }
  ],
  "parked": [
+  {
+   "name": "Running RAPM twice",
+   "text": "The original two-phase: fit, then refit toward the first answer. It reuses the same games, so it gives back noise along with signal. 13% worse than plain RAPM, or 0.6% better with every setting tuned."
+  },
+  {
+   "name": "Counting playoff games extra",
+   "text": "Double weight predicts playoff games no better than chance would explain, and hurts overall. The separate playoff rating does the job properly."
+  },
+  {
+   "name": "Rebound chances and box-outs",
+   "text": "They only happen when a shot misses, so they gave away the answer. They looked great in one test and failed the fair one."
+  },
   {
    "name": "Personal aging curves",
    "text": "A small personal trend helps by about 0.1%, too little to justify; a bigger one hurts. A player's own box score already traces his rise and decline."
@@ -105,16 +73,8 @@
    "text": "Gains under 0.1% on hidden games and nothing measurable for the top five players. The score correction had already fixed most of the problem."
   },
   {
-   "name": "Original two-phase",
-   "text": "13% worse than plain RAPM as first tested, 0.6% better at its very best settings, and it still underrates stars."
-  },
-  {
    "name": "Original superteam terms",
    "text": "Switched themselves off in all six seasons tested, and predicted worse than plain RAPM."
-  },
-  {
-   "name": "Counting garbage time less, playoffs more",
-   "text": "No gain on hidden games. The score correction does the garbage-time job better."
   },
   {
    "name": "Height",
@@ -123,11 +83,80 @@
   {
    "name": "Luck on free throws and twos",
    "text": "Free throws made no difference. Adjusting twos made everything worse: making them is skill."
+  },
+  {
+   "name": "Counting garbage time less",
+   "text": "No gain on hidden games. The score correction does that job better."
   }
  ],
  "start": [
   "LeBron James",
   "Stephen Curry",
   "Nikola Jokić"
- ]
+ ],
+ "versions": {
+  "tracking": {
+   "switches": [
+    {
+     "name": "Start from the stats",
+     "why": "Before looking at lineups, guess from his box score, role and age. Lineup results then correct the guess.",
+     "worth": "TT"
+    },
+    {
+     "name": "Remember other seasons",
+     "why": "Works in both directions: the seasons before and after this one count too, less the further away they are. So past ratings use hindsight, and the latest season can still shift as new ones are played. Off means this season alone.",
+     "worth": "TT"
+    },
+    {
+     "name": "Correct for the score",
+     "why": "Teams ease off with a lead and push when behind. Without this, great players are punished for their own leads.",
+     "worth": "TT"
+    },
+    {
+     "name": "Forgive three-point luck",
+     "why": "Defenders barely control whether an opponent's three goes in, so half of that luck is taken out of their defence.",
+     "worth": "TT"
+    },
+    {
+     "name": "Account for overlapping scorers",
+     "why": "Five players who all need the ball score a bit less than the sum of their parts. That shortfall is not blamed on any of them.",
+     "worth": "TT"
+    },
+    {
+     "name": "Include tracking stats",
+     "why": "Adds deflections, contested shots, loose balls, charges, drives, touches, passes and shots defended to that first guess. Does nothing when the stats switch above is off.",
+     "worth": "TT"
+    }
+   ]
+  },
+  "box": {
+   "switches": [
+    {
+     "name": "Start from the stats",
+     "why": "Before looking at lineups, guess from his box score, role and age. Lineup results then correct the guess.",
+     "worth": "TT"
+    },
+    {
+     "name": "Remember other seasons",
+     "why": "Works in both directions: the seasons before and after this one count too, less the further away they are. So past ratings use hindsight, and the latest season can still shift as new ones are played. Off means this season alone.",
+     "worth": "TT"
+    },
+    {
+     "name": "Correct for the score",
+     "why": "Teams ease off with a lead and push when behind. Without this, great players are punished for their own leads.",
+     "worth": "TT"
+    },
+    {
+     "name": "Forgive three-point luck",
+     "why": "Defenders barely control whether an opponent's three goes in, so half of that luck is taken out of their defence.",
+     "worth": "TT"
+    },
+    {
+     "name": "Account for overlapping scorers",
+     "why": "Five players who all need the ball score a bit less than the sum of their parts. That shortfall is not blamed on any of them.",
+     "worth": "TT"
+    }
+   ]
+  }
+ }
 }

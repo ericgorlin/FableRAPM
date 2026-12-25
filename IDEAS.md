@@ -20,7 +20,12 @@ standard errors is noise. Measured December 2026 on 1996-97 to 2025-26.
 | **Correcting for the score** | 360 ± 23 worse without it | Teams ease off with a lead. Also the main cure for underrated stars: a top-15 player comes out 0.64 points too low without it, 0.19 with it. (This counts better player ratings only. Including what the score itself predicts, the loss is 2,725.) |
 | **Forgiving three-point luck, defence only** | +74 ± 11 | Half of each three's luck is removed. Costs about 0.1 on how the top five are rated. |
 | **Overlap of high-usage scorers** | +39 ± 8 | Lineups full of shot-takers score less than the sum of their parts: -0.25 points per 100 per squared SD, 8 SE from zero. Simulated leagues with no overlap give +0.01 ± 0.01. Moves regulars by at most about 0.25. |
-| **Two-phase fitting** | see above | The idea survives in two places: box score and other seasons first, lineups second; and measuring overlap first, then refitting without it. |
+| **A separate playoff rating** | star boost 1.5 ± 0.4 points | The ten best players gain 0.64 on offence and 0.86 on defence beyond their rating, fading out by the 30th. Measured on hidden playoff games; the same test finds only 0.2 in the regular season. Predicts playoffs a little better in seasons it was not measured on (+5.7 ± 3.8). |
+| **His own playoff record** | +4 ± 2 on playoff games | Everyone gets a personal playoff adjustment, heavily shrunk. Individual "risers" are a much weaker signal than being a star. |
+| **Playoff-specific lead and home effects** | - | A ten-point lead costs 1.6 points per 100 in the playoffs against 2.5 in the regular season; home court is worth 5.0 against 3.7. |
+| **Tracking and hustle stats** | TRACKNUM | Deflections, contested shots, loose balls, charges, screens, drives, touches, passes, shots defended. Kept on a short leash: ten times less freedom than box stats. Deflections alone give nearly half the gain. |
+| **Two versions that never mix** | - | Tracking exists from 2016-17, so that version is fitted on those seasons only. |
+| **Season in progress** | - | 2026-27 comes from SportsDataverse, refreshed daily. |
 | **One shared aging curve** | +98 ± 7 when forecasting | Same curve for everyone. |
 | **Settings learned from data** | - | Five numbers, by maximum likelihood. Replaces `tune`. |
 | **Own parser** | no games dropped | The `pbpstats` route lost 10-27% of games in some seasons when run without its web fallbacks. |
@@ -29,6 +34,10 @@ standard errors is noise. Measured December 2026 on 1996-97 to 2025-26.
 
 | Idea | What happened |
 |---|---|
+| **Counting playoff games extra** | On hidden playoff games: +3 ± 1.5 at 1.5x, +5 ± 3 at 2x, -8 ± 9 at 5x. On all games: -3 ± 4, -20 ± 8, -294 ± 26. The separate playoff rating answers the question directly. |
+| **Learning the star boost inside the model** | Doubled it (1.2 instead of 0.5 per five points of rating) and spread it over everyone above average, because a rating and the playoff possessions behind it share the same luck. Hence the measured constant. |
+| **Rebound chances and box-outs** | Season totals of things that only happen after a miss, so they leak results. With them, tracking looked worth 2.9% on hidden games while making forecasts worse. |
+| **Giving tracking stats full freedom** | -82 ± 14 when forecasting: 30 extra weights, many near-duplicates. |
 | **Original two-phase** (fit, then refit toward the first fit) | 13% worse than plain RAPM with one penalty for both phases. With each phase's penalty tuned it is 0.6% better (+20 ± 8 over 12 seasons). It reuses the same games, so the second phase learns nothing new: it is plain RAPM with a differently shaped penalty. It also does not fix stars: over those seasons a top-15 player stays 1.1 points too low, against 0.8 for plain RAPM and 0.1 to 0.3 for the new model (all ± 0.2). |
 | **Last season's RAPM as the prior** | 8% better than plain RAPM (9,460). A good idea, overtaken by letting skill drift across all seasons. |
 | **Personal aging curves** | A small personal trend helps by +13 ± 4, about 0.1%, at four times the cost; a larger one hurts (-43 ± 17). Letting skill move faster when young: +6 ± 2. When old: +1 ± 1. A box score already traces a career, so little is left to explain. |
@@ -63,8 +72,8 @@ Roughly in order of how promising they look.
    model.
 4. **Shooting next to rebounding.** The two seem to help each other
    (+0.10 ± 0.04). Suggestive only: many pairs were looked at.
-5. **Player-tracking stats** (drives, touches, contested shots; 2013-14 on).
-   The likeliest way to see more of defence.
+5. **Shot quality allowed and matchup data.** The tracking stats in use are
+   volumes; who guarded whom, and how good the shots were, is untouched.
 6. **Rest, travel and altitude.** Needs game dates joined on.
 7. **Drift within a season**, so a February rating is not a season average.
 8. **Role-aware overlap**, such as two rim-bound big men.
@@ -84,6 +93,7 @@ The first version's README ended with this to-do list.
 | 6. Luck adjustment | Done: defence, threes, half strength. |
 | 7. Parallel parsing | Done: all 30 seasons in about two minutes on four cores. |
 | 8. Aging curve in the prior | Done as a shared curve; personal curves parked. |
+| Player-tracking features for the prior | Done, in the tracking version. |
 | Experiment 3: which prior is best? | Box score plus other seasons, by a wide margin. |
 | Experiment 4: LeBron and KG with stacked stars | Answered. Overlap is real, but LeBron's Miami seasons move by 0.02 or less. Garnett's 2003-04 rates among the very best seasons on record. |
 | Experiment 5: can defence have synergy? | No sign of it. Stacking rim protectors hints at the opposite, slightly diminishing returns (0.09 ± 0.03 more points allowed). |
