@@ -72,9 +72,9 @@ def build_data(data_dir: Path) -> dict:
             wd = np.bincount(s.deff.ravel(), minlength=len(s.pids))
             o[rows] = (f.off[s.season] - np.average(f.off[s.season], weights=wo))[at]
             d[rows] = (f.deff[s.season] - np.average(f.deff[s.season], weights=wd))[at]
-        # hundredths, so that totals round correctly and near-ties sort right
-        settings.append({"o": np.round(100 * o).astype(int).tolist(),
-                         "d": np.round(100 * d).astype(int).tolist()})
+        # thousandths, like ratings.csv, so both always round to the same tenth
+        settings.append({"o": np.round(1000 * o).astype(int).tolist(),
+                         "d": np.round(1000 * d).astype(int).tolist()})
         logger.info("setting %d of %d done", code + 1, 2 ** len(SWITCHES))
 
     findings = json.loads(resources.files(__package__).joinpath("findings.json").read_text(encoding="utf-8"))

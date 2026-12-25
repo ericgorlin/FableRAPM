@@ -292,6 +292,9 @@ def main(argv=None) -> int:
     a.data_dir = a.data_dir or default_data_dir()
     try:
         return a.func(a)
+    except BrokenPipeError:     # e.g. piped into `head`
+        sys.stderr.close()
+        return 0
     except (OSError, ValueError, RuntimeError) as exc:   # requests errors are OSErrors
         print(f"error: {exc}", file=sys.stderr)
         return 1

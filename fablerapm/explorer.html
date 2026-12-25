@@ -57,7 +57,7 @@ button.b{font:600 15px Inter,sans-serif;height:44px;padding:0 16px;border-radius
 <div class="tools">
 <label class="f">Season<select id="season"></select></label>
 <label class="f">Rank by<select id="by"><option value="t">Total</option><option value="o">Offence</option><option value="d">Defence</option></select></label>
-<label class="f">Playing time<select id="min"><option value="0.35">Regulars</option><option value="0.6">Starters</option><option value="0">Everyone (1,000+ possessions)</option></select></label>
+<label class="f">Playing time<select id="min"><option value="0.35">Regulars</option><option value="0.6">Starters</option><option value="0">Everyone (1,000+)</option></select></label>
 <label class="f">Find a player<input id="q" type="search" placeholder="e.g. Jokic" autocomplete="off"></label>
 </div></div></header>
 
@@ -107,7 +107,7 @@ const plain=s=>s.normalize('NFKD').replace(/[\u0300-\u036f.'’‘]/g,'').replac
 const FULL=2**D.switches.length-1,PCOL=['--off','--def','--c3'],P0=D.players.map(plain);
 let code=FULL,shown=25,picks=[];
 const store={get(){try{return JSON.parse(localStorage.getItem('fablerapm')||'{}')}catch{return{}}},set(v){try{localStorage.setItem('fablerapm',JSON.stringify(v))}catch{}}};
-const val=(i,k,c=code)=>{const s=D.settings[c];return(k==='o'?s.o[i]:k==='d'?s.d[i]:s.o[i]+s.d[i])/100};
+const val=(i,k,c=code)=>{const s=D.settings[c];return(k==='o'?s.o[i]:k==='d'?s.d[i]:s.o[i]+s.d[i])/1000};
 const maxN=[];for(let i=0;i<N;i++)maxN[R.s[i]]=Math.max(maxN[R.s[i]]||0,R.n[i]);
 
 $('season').innerHTML='<option value="all">All seasons</option>'+D.seasons.map((s,i)=>`<option value="${i}">${s}</option>`).reverse().join('');

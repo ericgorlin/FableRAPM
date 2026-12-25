@@ -12,8 +12,8 @@ and defence.
   ten players on the floor are worked out for every possession, and checked
   against the NBA's official box scores.
 - **42% better than plain RAPM at predicting games it has never seen**, and
-  53% better at predicting a whole future season from the past.
-- **Every rating has an honest ±**, and every design choice was tested on
+  55% better at predicting a whole future season from the past.
+- **Every rating has a ±**, and the design choices that matter were tested on
   hidden games. [IDEAS.md](IDEAS.md) lists what was kept, what was parked, and
   why.
 
@@ -46,10 +46,11 @@ fablerapm player steph curry
 ```
 
 ```bash
-fablerapm matchup "Curry@2016-17, Klay Thompson@2016-17, Durant@2016-17, Iguodala@2016-17, Draymond Green@2016-17"
+fablerapm matchup "Steph Curry@2016-17, Klay Thompson@2016-17, Durant@2016-17, Iguodala@2016-17, Draymond Green@2016-17"
 ```
 
-Open `data/results/explorer/index.html` for the interactive version: the
+Open `explorer/index.html` for the interactive version (your own build lands in
+`data/results/explorer/`): the
 player list, career curves, and a switch for each adjustment. Every
 combination of switches is a real refit.
 
@@ -59,7 +60,8 @@ To add the current season's games so far (needs access to `cdn.nba.com`):
 fablerapm update
 ```
 
-`update` follows the NBA's public live feed but has not been run against the
+A name shared by two players needs a season (`fablerapm player "mike
+james@2017-18"`). `update` follows the NBA's public live feed but has not been run against the
 real server yet, because it was unreachable from where this was built.
 
 ## What comes out
@@ -69,7 +71,7 @@ real server yet, because it was unreachable from where this was built.
 | Column | Meaning |
 |---|---|
 | `orapm`, `drapm`, `rapm` | offence, defence, total. Higher is better in all three |
-| `orapm_sd`, `drapm_sd`, `rapm_sd` | the ±. The true value is within it about two times in three |
+| `orapm_sd`, `drapm_sd`, `rapm_sd` | the ±. By the model's own reckoning, the true value is within it about two times in three |
 | `p_best` | chance he was the league's best that season, among regulars |
 | `box_orapm`, `box_drapm` | the starting guess, before looking at lineups |
 | `plain_orapm`, `plain_drapm`, `plain_rapm` | ordinary single-season RAPM, for comparison |
@@ -104,36 +106,39 @@ player by player and game by game:
 
 | Check | Result over 30 seasons |
 |---|---|
-| Regular-season and playoff games present | all of them |
-| Points, assists, rebounds and so on match | at least 97.8%, usually above 99.8% |
-| Plus-minus matches exactly | about 95% of player-games |
+| Regular-season and playoff games present | all but three, from 2019-20 |
+| Points, assists, rebounds and so on match | at least 99.0%, usually above 99.8% |
+| Plus-minus matches exactly | 92 to 97% of player-games, by season |
 | Plus-minus within 2 points | at least 99.0%, usually 99.7% |
 
 Most plus-minus gaps come from the free-throw rule above, not from wrong
 lineups. The table leaves out games with technical free throws, which the
 official number counts and this one does not. Separately, parsing 2023-24 from
-two independent feeds gives the same ten players on 99.97% of possessions.
+two independent feeds gives the same ten players on more than 99.7% of possessions.
 
 `fablerapm evaluate` reruns the comparison with other methods:
 
 | Method | Unseen games | A whole future season |
 |---|---|---|
-| **Full model** | **142** | **153** |
-| Full model without box scores | not rerun | 141 |
+| **Full model** | **142** | **155** |
+| Full model without box scores | 129 | 143 |
 | Box score only | 113 | - |
 | RAPM leaning on last season | 108 | - |
 | Plain RAPM | 100 | 100 (121 using three seasons) |
 | Original two-phase RAPM | 87 | - |
 
 Plain RAPM is set to 100 in each column. It gets the home-court and score
-corrections here too, so this is a fair fight.
+corrections here too, so this is a fair fight. A few global settings were
+learned from all seasons; see the caveats in [IDEAS.md](IDEAS.md).
 
 ## Limits
 
 - It measures impact in the role a player had, not talent in a vacuum.
 - Teammates who always play together are hard to tell apart. Look at the ±.
 - Defence is less certain than offence, because box scores barely see it.
-- The seven or so play-in games each year are missing from the source.
+- The four to seven play-in games each year since 2020 are missing from the
+  source, as are three regular-season games from 2019-20.
+- `top`, the web page and `p_best` leave out players with little playing time.
 
 ## Data
 
