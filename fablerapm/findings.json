@@ -100,32 +100,64 @@
     {
      "name": "Start from the stats",
      "why": "Before looking at lineups, guess from his box score, role and age. Lineup results then correct the guess.",
-     "worth": "TT"
+     "worth": "12.5% worse without them"
     },
     {
      "name": "Remember other seasons",
      "why": "Works in both directions: the seasons before and after this one count too, less the further away they are. So past ratings use hindsight, and the latest season can still shift as new ones are played. Off means this season alone.",
-     "worth": "TT"
+     "worth": "5.7% worse without it"
     },
     {
      "name": "Correct for the score",
      "why": "Teams ease off with a lead and push when behind. Without this, great players are punished for their own leads.",
-     "worth": "TT"
+     "worth": "2.7% worse without it"
     },
     {
      "name": "Forgive three-point luck",
      "why": "Defenders barely control whether an opponent's three goes in, so half of that luck is taken out of their defence.",
-     "worth": "TT"
+     "worth": "0.9% worse without it"
     },
     {
      "name": "Account for overlapping scorers",
      "why": "Five players who all need the ball score a bit less than the sum of their parts. That shortfall is not blamed on any of them.",
-     "worth": "TT"
+     "worth": "0.6% worse without it"
     },
     {
      "name": "Include tracking stats",
      "why": "Adds deflections, contested shots, loose balls, charges, drives, touches, passes and shots defended to that first guess. Does nothing when the stats switch above is off.",
-     "worth": "TT"
+     "worth": "About 0.7% better at forecasting the next season"
+    }
+   ],
+   "headline": {
+    "title": "It predicts unseen games 49% better than plain RAPM",
+    "text": "Hide a fifth of all games, rate players on the rest, then predict every hidden possession from who was on the floor. Longer bars mean better predictions, with plain RAPM set to 100.",
+    "note": "Seasons 2016-17 to 2025-26. Every method gets the home court and score corrections. On playoff games alone the gap is 31%. Forecasting a whole future season from the past, it beats last year's plain RAPM by 75% and three-year RAPM by 40%."
+   },
+   "methods": [
+    {
+     "name": "Full model",
+     "value": 149,
+     "best": true
+    },
+    {
+     "name": "Without tracking stats",
+     "value": 147
+    },
+    {
+     "name": "Without any stats, lineups only",
+     "value": 130
+    },
+    {
+     "name": "Stats only, no lineups",
+     "value": 129
+    },
+    {
+     "name": "RAPM leaning on last season",
+     "value": 108
+    },
+    {
+     "name": "Plain RAPM",
+     "value": 100
     }
    ]
   },
@@ -134,27 +166,59 @@
     {
      "name": "Start from the stats",
      "why": "Before looking at lineups, guess from his box score, role and age. Lineup results then correct the guess.",
-     "worth": "TT"
+     "worth": "8.9% worse without them"
     },
     {
      "name": "Remember other seasons",
      "why": "Works in both directions: the seasons before and after this one count too, less the further away they are. So past ratings use hindsight, and the latest season can still shift as new ones are played. Off means this season alone.",
-     "worth": "TT"
+     "worth": "7.1% worse without it"
     },
     {
      "name": "Correct for the score",
      "why": "Teams ease off with a lead and push when behind. Without this, great players are punished for their own leads.",
-     "worth": "TT"
+     "worth": "2.9% worse without it, and stars come out 0.6 too low instead of 0.2"
     },
     {
      "name": "Forgive three-point luck",
      "why": "Defenders barely control whether an opponent's three goes in, so half of that luck is taken out of their defence.",
-     "worth": "TT"
+     "worth": "0.6% worse without it"
     },
     {
      "name": "Account for overlapping scorers",
      "why": "Five players who all need the ball score a bit less than the sum of their parts. That shortfall is not blamed on any of them.",
-     "worth": "TT"
+     "worth": "0.3% worse without it"
+    }
+   ],
+   "headline": {
+    "title": "It predicts unseen games 42% better than plain RAPM",
+    "text": "Hide a fifth of all games, rate players on the rest, then predict every hidden possession from who was on the floor. Longer bars mean better predictions, with plain RAPM set to 100.",
+    "note": "Seasons 1996-97 to 2025-26. Every method gets the home court and score corrections. On playoff games alone the gap is 39%. Forecasting a whole future season from the past, it beats last year's plain RAPM by 55% and three-year RAPM by 28%."
+   },
+   "methods": [
+    {
+     "name": "Full model",
+     "value": 142,
+     "best": true
+    },
+    {
+     "name": "Without any stats, lineups only",
+     "value": 129
+    },
+    {
+     "name": "Stats only, no lineups",
+     "value": 113
+    },
+    {
+     "name": "RAPM leaning on last season",
+     "value": 108
+    },
+    {
+     "name": "Plain RAPM",
+     "value": 100
+    },
+    {
+     "name": "RAPM run twice (the original two-phase)",
+     "value": 87
     }
    ]
   }

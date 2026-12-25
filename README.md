@@ -15,11 +15,13 @@ There are two versions, and they never share data:
 | `tracking` (default) | 2016-17 on | lineups, box scores, deflections and other tracking stats |
 | `box` | 1996-97 on | lineups and box scores |
 
-- **Every game since 1996-97, including the season in progress**, refreshed
+- **Every season since 1996-97, including the one in progress**, refreshed
   daily. More than 38,000 games and 7 million possessions, none lost to parsing. The
   ten players on the floor are worked out for every possession, and checked
   against the NBA's official box scores.
-HEADLINE
+- **Better than plain RAPM at predicting games it has never seen**: by 49% in
+  the tracking version and 42% in the box version. At forecasting a whole
+  future season from the past, by 75% and 55%.
 - **Every rating has a ±**, and the design choices that matter were tested on
   hidden games. [IDEAS.md](IDEAS.md) lists what was kept, what was parked, and
   why.
@@ -138,7 +140,25 @@ two independent feeds gives the same ten players on more than 99.7% of possessio
 
 `fablerapm evaluate` reruns the comparison with other methods:
 
-TABLE
+| Method | Unseen games | Unseen playoff games | A whole future season |
+|---|---|---|---|
+| **Tracking version, 2016-17 on** | **149** | **131** | **175** |
+| Same, without tracking stats | 147 | 130 | 172 |
+| Same, without any stats | 130 | 125 | 146 |
+| Plain RAPM | 100 | 100 | 100 (125 using three seasons) |
+
+| Method | Unseen games | Unseen playoff games | A whole future season |
+|---|---|---|---|
+| **Box version, 1996-97 on** | **142** | **139** | **155** |
+| Same, without any stats | 129 | 134 | 142 |
+| Stats only, no lineups | 113 | 104 | - |
+| RAPM leaning on last season | 108 | 110 | - |
+| Plain RAPM | 100 | 100 | 100 (121 using three seasons) |
+
+The two tables cover different seasons, so do not compare across them. The
+tracking gain on unseen games is slightly flattering, because season totals of
+deflections and the like include the hidden games; about 0.7% is the fair
+figure, from forecasts.
 
 Plain RAPM is set to 100 in each column. It gets the home-court and score
 corrections here too, so this is a fair fight. A few global settings were
@@ -149,6 +169,9 @@ learned from all seasons; see the caveats in [IDEAS.md](IDEAS.md).
 - It measures impact in the role a player had, not talent in a vacuum.
 - Teammates who always play together are hard to tell apart. Look at the ±.
 - Defence is less certain than offence, because box scores barely see it.
+- A playoff rating is mostly the regular rating plus a sensible nudge. Playoff
+  samples are small, and few players have enough to say more than that.
+- The season in progress moves around, early on especially.
 - The four to seven play-in games each year since 2020 are missing from the
   source, as are three regular-season games from 2019-20.
 - `top`, the web page and `p_best` leave out players with little playing time.

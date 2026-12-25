@@ -7,23 +7,23 @@ Every idea this project has had: what happened to it, and why. Sections:
 **How things are scored.** Hide a fifth of all games, rate players on the
 rest, predict every hidden possession from who was on the floor; repeat five
 times. Scores ("points" below) are log-likelihood gains over knowing only the
-season, home court and score. The full model gets **12,428**; plain RAPM gets
-**8,753**. The ± is one standard error, clustered by game. A gap under two
+season, home court and score. On the box version the full model gets **12,447**;
+plain RAPM gets **8,772**. The ± is one standard error, clustered by game. A gap under two
 standard errors is noise. Measured December 2026 on 1996-97 to 2025-26.
 
 ## Kept
 
 | Idea | Effect | Notes |
 |---|---|---|
-| **Box score as the starting guess** | 1,096 ± 55 worse without it | Stats come from our own play-by-play. They explain most of offence and little of defence: the spread left unexplained falls from 2.5 to 0.7 points on offence, 2.1 to 1.4 on defence. |
-| **Learning from other seasons** | 883 ± 46 worse without it | A player's level drifts from year to year instead of resetting. Neighbouring seasons also steady his box stats, which fixed five-game seasons reading as a collapse (Curry's 2019-20). |
-| **Correcting for the score** | 360 ± 23 worse without it | Teams ease off with a lead. Also the main cure for underrated stars: a top-15 player comes out 0.64 points too low without it, 0.19 with it. (This counts better player ratings only. Including what the score itself predicts, the loss is 2,725.) |
-| **Forgiving three-point luck, defence only** | +74 ± 11 | Half of each three's luck is removed. Costs about 0.1 on how the top five are rated. |
+| **Box score as the starting guess** | 1,111 ± 56 worse without it | Stats come from our own play-by-play. They explain most of offence and little of defence: the spread left unexplained falls from 2.5 to 0.7 points on offence, 2.1 to 1.4 on defence. |
+| **Learning from other seasons** | 890 ± 47 worse without it | A player's level drifts from year to year instead of resetting. Neighbouring seasons also steady his box stats, which fixed five-game seasons reading as a collapse (Curry's 2019-20). |
+| **Correcting for the score** | 363 ± 23 worse without it | Teams ease off with a lead. Also the main cure for underrated stars: a top-15 player comes out 0.64 points too low without it, 0.19 with it. (This counts better player ratings only, not what the score itself predicts.) |
+| **Forgiving three-point luck, defence only** | +79 ± 11 | Half of each three's luck is removed. Costs about 0.1 on how the top five are rated. |
 | **Overlap of high-usage scorers** | +39 ± 8 | Lineups full of shot-takers score less than the sum of their parts: -0.25 points per 100 per squared SD, 8 SE from zero. Simulated leagues with no overlap give +0.01 ± 0.01. Moves regulars by at most about 0.25. |
 | **A separate playoff rating** | star boost 1.5 ± 0.4 points | The ten best players gain 0.64 on offence and 0.86 on defence beyond their rating, fading out by the 30th. Measured on hidden playoff games; the same test finds only 0.2 in the regular season. Predicts playoffs a little better in seasons it was not measured on (+5.7 ± 3.8). |
-| **His own playoff record** | +4 ± 2 on playoff games | Everyone gets a personal playoff adjustment, heavily shrunk. Individual "risers" are a much weaker signal than being a star. |
+| **His own playoff record** | +4 ± 2 on playoff games; +9 ± 5 with the star boost | Everyone gets a personal playoff adjustment, heavily shrunk. Individual "risers" are a much weaker signal than being a star. |
 | **Playoff-specific lead and home effects** | - | A ten-point lead costs 1.6 points per 100 in the playoffs against 2.5 in the regular season; home court is worth 5.0 against 3.7. |
-| **Tracking and hustle stats** | TRACKNUM | Deflections, contested shots, loose balls, charges, screens, drives, touches, passes, shots defended. Kept on a short leash: ten times less freedom than box stats. Deflections alone give nearly half the gain. |
+| **Tracking and hustle stats** | about +0.7% when forecasting | Deflections, contested shots, loose balls, charges, screens, drives, touches, passes, shots defended. Kept on a short leash: ten times less freedom than box stats. Deflections alone give nearly half the gain. |
 | **Two versions that never mix** | - | Tracking exists from 2016-17, so that version is fitted on those seasons only. |
 | **Season in progress** | - | 2026-27 comes from SportsDataverse, refreshed daily. |
 | **One shared aging curve** | +98 ± 7 when forecasting | Same curve for everyone. |
