@@ -8,7 +8,7 @@ import re
 from pathlib import Path
 
 FIRST_SEASON_END = 1997    # play-by-play with substitutions starts in 1996-97
-LAST_MIRROR_END = 2026     # latest complete season published by the mirror
+LAST_MIRROR_END = 2026     # later seasons come from SportsDataverse instead
 
 
 def default_data_dir() -> Path:
@@ -19,6 +19,10 @@ def default_data_dir() -> Path:
 def current_season_end_year(today: datetime.date | None = None) -> int:
     today = today or datetime.date.today()
     return today.year + 1 if today.month >= 10 else today.year
+
+
+def newest_season_end() -> int:
+    return max(LAST_MIRROR_END, current_season_end_year())
 
 
 def season_str(end_year: int) -> str:
@@ -43,9 +47,9 @@ def parse_seasons(spec: str) -> list[str]:
     for part in filter(None, (p.strip() for p in spec.split(","))):
         low = part.lower()
         if low == "all":
-            lo, hi = FIRST_SEASON_END, LAST_MIRROR_END
+            lo, hi = FIRST_SEASON_END, newest_season_end()
         elif low.startswith("recent-"):
-            hi = LAST_MIRROR_END
+            hi = newest_season_end()
             lo = max(hi - int(low.split("-")[1]) + 1, FIRST_SEASON_END)
         elif ":" in part:
             a, b = part.split(":")

@@ -1,0 +1,125 @@
+"""Playoff twins: the bookkeeping, and recovery of a known playoff effect."""
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from fablerapm.boxprior import FEATURES, LIFT, TRACKED, build_history, features
+from fablerapm.dataset import FIXED, Season, fixed_effects, moments
+from fablerapm.evaluate import fit_model, plain, playoff_ratings, predict, prepare
+from fablerapm.model import Hyper
+
+BOX = ["off_poss", "def_poss", "pts", "fg2a", "fg2m", "fg3a", "fg3m", "rima", "rimm", "fta",
+       "ftm", "oreb", "dreb", "ast", "ast3", "astd", "stl", "blk", "tov", "pf", "ofd"]
+
+
+def fake_season(rng, name, skill, widen, n_games=160, per=160):
+    """Even games are regular season, every eighth is a playoff game in which
+    all gaps between players are ``widen`` times larger."""
+    pids = np.array(sorted(skill))
+    p = len(pids)
+    phase = np.where(np.arange(n_games) % 8 == 0, "playoffs", "regular")
+    game = np.repeat(np.arange(n_games), per)
+    n = len(game)
+    ten = np.argsort(rng.random((n, p)), axis=1)[:, :10]
+    off, deff = ten[:, :5], ten[:, 5:]
+    po = (phase == "playoffs")[game]
+    o = np.array([skill[q][0] for q in pids])
+    d = np.array([skill[q][1] for q in pids])
+    gap = o[off].sum(1) - d[deff].sum(1)
+    y = 1.1 + gap * np.where(po, widen, 1.0) + 0.6 * rng.standard_normal(n)
+    fold = np.arange(n_games) % 5
+    twin = np.full(p, -1)
+    act = np.unique(np.r_[off[po].ravel(), deff[po].ravel()])
+    twin[act] = p + np.arange(len(act))
+    box = pd.DataFrame(0, index=range(p), columns=BOX)
+    box["off_poss"] = np.bincount(off.ravel(), minlength=p)
+    box["def_poss"] = np.bincount(deff.ravel(), minlength=p)
+    box = pd.concat([box.floordiv(5).assign(player_id=pids, fold=k) for k in range(5)],
+                    ignore_index=True)
+    home = rng.random(n) < 0.5
+    zero = np.zeros(n)
+    return Season(
+        season=name, pids=np.r_[pids, -pids[act]], n_real=p, twin=twin, off=off, deff=deff, y=y,
+        fixed=fixed_effects(home, po, zero, zero + 1, zero), fold=fold[game], game=game,
+        games=pd.DataFrame({"game_id": [str(g) for g in range(n_games)], "phase": phase,
+                            "fold": fold}),
+        home_off=home, margin=zero, period=zero.astype(int), start_sec=zero,
+        off_team=zero.astype(int), box=box,
+        shots=pd.DataFrame({"row": [0], "shooter": [1], "value": [3], "made": [True],
+                            "rim": [False]}))
+
+
+@pytest.fixture(scope="module")
+def league():
+    rng = np.random.default_rng(0)
+    skill = {100 + i: rng.normal(0, 0.05, 2) for i in range(40)}
+    seasons = [fake_season(rng, f"20{y}-{y + 1}", skill, widen=1.8) for y in (17, 18, 19)]
+    bio = pd.DataFrame({"player_id": list(skill), "birth": 1990.0})
+    return prepare(seasons, dict.fromkeys(skill, 2010), bio), skill
+
+
+def test_design_and_prediction_agree(league):
+    s = league[0].seasons[0]
+    rng = np.random.default_rng(1)
+    v = rng.standard_normal(2 * len(s.pids))
+    rows = rng.choice(s.n, 500, replace=False)
+    p = len(s.pids)
+    np.testing.assert_allclose(s.X(rows) @ v, s.net(v[:p], v[p:], rows), atol=1e-12)
+    assert (np.asarray(abs(s.X(rows)).sum(1)).ravel() == np.where(s.playoffs[rows], 20, 10)).all()
+
+
+def test_plain_view_ignores_twins(league):
+    s = league[0].seasons[0]
+    m = plain(s, moments(s))
+    n = s.n_real
+    assert m.A.shape == (2 * n + len(FIXED),) * 2
+    counts = np.bincount(s.off.ravel(), minlength=n)
+    np.testing.assert_allclose(np.diag(m.A)[:n], counts)
+
+
+def test_twins_have_no_box_score(league):
+    pr = league[0]
+    Z = pr.feature(0)
+    n = pr.seasons[0].n_real
+    assert (Z[n:] == 0).all() and np.abs(Z[:n]).sum() > 0
+    assert (Z[:, FEATURES.index(LIFT)] == 0).all()
+
+
+def test_learns_that_gaps_widen_in_the_playoffs(league):
+    pr, skill = league
+    f = fit_model(pr, Hyper(4, 4, 0, 0.9, 0.9), overlap=0.0, luck=None)
+    k = len(FEATURES)
+    # truth: +5 points of rating is worth 0.8 x 5 = 4 more, split evenly
+    lift = 100 * (f.beta[k - 1] + f.beta[-1])
+    assert 2.5 < lift < 5.0
+    s = pr.seasons[-1]
+    n = s.n_real
+    po = playoff_ratings(pr, f)[s.season]
+    truth = np.array([sum(skill[q]) for q in s.pids[:n]])
+    est = po[0] + po[1]
+    slope = np.polyfit(truth, est, 1)[0] / 100
+    base = np.polyfit(truth, f.off[s.season][:n] + f.deff[s.season][:n], 1)[0] / 100
+    assert slope > 1.35 * base
+    rows = np.flatnonzero(s.playoffs)
+    full = predict(s, rows, f.off[s.season], f.deff[s.season], f.fixed[s.season])
+    flat_o, flat_d = f.off[s.season].copy(), f.deff[s.season].copy()
+    flat_o[n:] = flat_d[n:] = 0
+    flat = predict(s, rows, flat_o, flat_d, f.fixed[s.season])
+    assert np.mean((s.y[rows] - full) ** 2) < np.mean((s.y[rows] - flat) ** 2)
+
+
+def test_tracking_stats_only_count_where_recorded():
+    pids = np.array([1, 2, 3])
+    box = pd.DataFrame({c: 100 for c in BOX}, index=range(3)).assign(player_id=pids, fold=0)
+    t = pd.DataFrame({"player_id": pids, "min": 1000.0, "deflections": [300, 100, 100],
+                      "charges_drawn": np.nan})
+    h = build_history([box, box], [2016, 2017], 5, pd.DataFrame({"player_id": [], "birth": []}),
+                      {1: 2010, 2: 2010, 3: 2010}, {"hustle": {2017: t}})
+    j = [FEATURES.index(c) for c in TRACKED]
+    Z = features(h, 1, list(range(5)), pids)
+    d = FEATURES.index("deflections")
+    assert Z[0, d] > 0.5 > 0 > Z[1, d]
+    assert (Z[:, FEATURES.index("charges_drawn")] == 0).all()
+    assert (features(h, 1, list(range(5)), pids, tracking=False)[:, j] == 0).all()
+    assert (features(h, 0, list(range(5)), pids, usable=[0])[:, j] == 0).all()

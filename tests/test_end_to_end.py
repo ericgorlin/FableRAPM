@@ -14,7 +14,7 @@ from fablerapm.config import parse_seasons, season_end_year
 from fablerapm.events import CDN_COLUMNS
 
 TEAMS = [1610612737, 1610612738, 1610612739, 1610612740]
-SEASONS = ["2022-23", "2023-24"]
+SEASONS = ["2022-23", "2023-24"]        # both versions of the ratings cover these
 
 
 def skills(rng):
@@ -117,7 +117,8 @@ def test_whole_pipeline(league, capsys):
     assert run(root, "build", "--seasons", spec) == 0          # nothing left to do
 
     assert run(root, "fit") == 0
-    r = pd.read_csv(root / "results" / "ratings.csv")
+    r = pd.read_csv(root / "results" / "ratings_box.csv")
+    assert (root / "results" / "ratings_tracking.csv").exists()
     assert set(r["season"]) == set(SEASONS)
     box = load(root, SEASONS, "box")
     played = box[box["off_poss"] + box["def_poss"] > 0].groupby(["season", "player_id"]).size()
@@ -128,58 +129,80 @@ def test_whole_pipeline(league, capsys):
     for _, s in r.groupby("season"):                           # centred on the average player
         assert abs(np.average(s["orapm"], weights=s["off_poss"])) < 0.01
     assert r["rapm_sd"].between(0.1, 10).all()
-    meta = json.loads((root / "results" / "model.json").read_text())
+    meta = json.loads((root / "results" / "model_box.json").read_text())
     assert meta["games"] == len(finals)
 
     capsys.readouterr()
     best = r[r["season"] == SEASONS[1]].sort_values("rapm").iloc[-1]
-    assert run(root, "top", "-n", "3", "--min-poss", "0") == 0
+    assert run(root, "top", "-n", "3", "--min-poss", "0", "--version", "box") == 0
     assert best["player"] in capsys.readouterr().out
+    assert run(root, "top", "-n", "3", "--playoffs") == 0
+    assert "playoff poss" in capsys.readouterr().out
     assert run(root, "player", *best["player"].split()) == 0
     five = ", ".join(f"Player {1000 + j}" for j in range(5))
     assert run(root, "matchup", five, five) == 0
     assert "Expected margin: +0.0" in capsys.readouterr().out
 
 
-def _live_game(rng, gid, skill):
-    rows, _ = play_game(rng, gid, TEAMS[0], TEAMS[1], skill)
-    acts = [{c: v for c, v in zip(CDN_COLUMNS, r) if c != "gameId"} for r in rows]
-    acts[5]["playerNameI"] = "L. Dončić"
-    return json.dumps({"game": {"gameId": gid, "actions": acts}}, ensure_ascii=False).encode()
+def _current_season_file(rng, skill, n):
+    """A SportsDataverse-style file for a season in progress (v3, snake_case)."""
+    kind = {"2pt": None, "rebound": "Rebound", "period": "period"}
+    out = []
+    for g in range(1, n + 1):
+        rows, _ = play_game(rng, f"00224{g:05d}", TEAMS[0], TEAMS[1], skill)
+        df = pd.DataFrame(rows, columns=CDN_COLUMNS)
+        subs = df[df["actionType"] == "substitution"].reset_index(drop=True)
+        entering = dict(zip(subs["orderNumber"][::2], subs["personId"][1::2]))
+        for r in df.itertuples():
+            if r.actionType == "substitution" and r.subType == "in":
+                continue
+            typ = ("Substitution" if r.actionType == "substitution"
+                   else kind[r.actionType] or f"{r.shotResult} Shot")
+            text = (f"SUB: P{entering[r.orderNumber]} FOR P{r.personId}"
+                    if typ == "Substitution" else "")
+            home = r.teamId == TEAMS[0]
+            out.append({
+                "game_id": f"00224{g:05d}", "action_id": r.orderNumber,
+                "action_number": r.orderNumber, "clock": r.clock, "period": r.period,
+                "action_type": typ, "sub_type": r.subType, "person_id": r.personId,
+                "team_id": r.teamId, "location": "h" if home else "v" if r.teamId else "",
+                "score_home": str(r.scoreHome), "score_away": str(r.scoreAway),
+                "shot_result": r.shotResult, "shot_value": 2 if "pt" in r.actionType else 0,
+                "shot_distance": 1, "player_name": f"P{r.personId}",
+                "player_name_i": f"P{r.personId}", "description": text})
+    return pd.DataFrame(out)
 
 
-def test_update_adds_live_games_and_survives_interruption(league, tmp_path, monkeypatch, capsys):
+def test_update_adds_the_season_in_progress(league, tmp_path, monkeypatch, capsys):
     import shutil
-    from fablerapm import build
+    from fablerapm import build, config
     root = tmp_path / "copy"
     shutil.copytree(league[0], root)
     assert run(root, "build", "--seasons", ":".join(SEASONS)) == 0
-    rng = np.random.default_rng(9)
-    games = {f"00224{i:05d}": _live_game(rng, f"00224{i:05d}", league[1]) for i in range(1, 9)}
+    df = _current_season_file(np.random.default_rng(9), league[1], 9)
+    # the ninth game is still being played: no end of its last period yet
+    late = (df["game_id"] == "0022400009") & (df["period"] == 4)
+    df = df[~(late & (df["action_type"] == "period") & (df["sub_type"] == "end"))]
+    buf = io.BytesIO()
+    df.to_parquet(buf, index=False)
 
     class Reply:
-        def __init__(self, content):
-            self.content = content
+        content = buf.getvalue()
 
-        def json(self):
-            return json.loads(self.content)
-
-    def fake_get(url, tries=4):
-        if "scheduleLeague" in url:
-            days = [{"games": [{"gameId": g, "gameStatus": 3} for g in games]}]
-            return Reply(json.dumps({"leagueSchedule": {
-                "seasonYear": "2024-25", "gameDates": days}}).encode())
-        gid = url[-15:-5]
-        return Reply(games[gid]) if gid in games else None
-
-    monkeypatch.setattr(sources, "_get", fake_get)
+    monkeypatch.setattr(sources, "_get", lambda url, tries=4: Reply
+                        if url.endswith("nba_play_by_play_2025.parquet") else None)
+    for module in (sources, cli, config):
+        monkeypatch.setattr(module, "LAST_MIRROR_END", 2024)
     monkeypatch.setattr(cli, "current_season_end_year", lambda: 2025)
     real = build.build
     monkeypatch.setattr(build, "build", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("cut")))
     assert run(root, "update") == 1                 # downloaded, then died
-    monkeypatch.setattr(build, "build", real)
-    assert run(root, "update") == 0                 # nothing new to fetch, still finishes
-    r = pd.read_csv(root / "results" / "ratings.csv")
+    monkeypatch.setattr(build, "build", lambda d, s, **k: real(d, s, workers=1))
+    assert run(root, "update") == 0                 # finishes what the first one started
+    games = load(root, ["2024-25"], "games")
+    assert len(games) == 8 and (games["score_diff"] == 0).all()
+    assert games["ghost_events"].sum() == 0
+    r = pd.read_csv(root / "results" / "ratings_tracking.csv")
     assert "2024-25" in set(r["season"])
     capsys.readouterr()
     assert run(root, "update") == 0
@@ -218,7 +241,7 @@ def test_season_specs():
     assert parse_seasons("2019-20") == ["2019-20"]
     assert parse_seasons("1998-99:2000-01") == ["1998-99", "1999-00", "2000-01"]
     assert parse_seasons("2020, 2018-19") == ["2018-19", "2019-20"]
-    assert len(parse_seasons("all")) == 30
+    assert len(parse_seasons("all")) >= 30
     for bad in ("2019-21", "1995-96", "2020:2019", "", "banana"):
         with pytest.raises(ValueError):
             parse_seasons(bad)

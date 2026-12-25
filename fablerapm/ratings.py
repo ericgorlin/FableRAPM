@@ -5,18 +5,20 @@ from __future__ import annotations
 import json
 import logging
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import asdict
+from dataclasses import asdict, dataclass, replace
 from multiprocessing import get_context
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
-from .boxprior import FEATURES, read_bio
+from .boxprior import FEATURES, FIRST_FULL_TRACKING, read_bio, read_tracking
 from .build import is_built, load_names
-from .config import season_end_year, season_str
+from .config import FIRST_SEASON_END, season_end_year, season_str
 from .dataset import FIXED, N_FOLDS, Season, load_season
-from .evaluate import Prepared, blocks_for, cv_lambda, fit_model, prepare, ridge
+from .evaluate import (
+    PLAYOFF_SCALE, Prepared, blocks_for, cv_lambda, fit_model, plain, playoff_ratings, prepare, ridge,
+)
 from .model import Fit, Hyper, optimise
 
 logger = logging.getLogger(__name__)
@@ -28,6 +30,27 @@ LEARNED = Hyper(sd_o=0.7376, sd_d=1.4306, corr=0.2337, rho_o=0.9288, rho_d=0.910
 LEARNED_NO_BOX = Hyper(sd_o=2.5467, sd_d=2.1252, corr=0.1519, rho_o=0.8978, rho_d=0.9329)
 LEARNED_ONE_SEASON = Hyper(sd_o=0.6433, sd_d=1.4117, corr=0.2515, rho_o=0.0, rho_d=0.0)
 LEARNED_ONE_SEASON_NO_BOX = Hyper(sd_o=2.6565, sd_d=2.0379, corr=0.2187, rho_o=0.0, rho_d=0.0)
+
+
+@dataclass(frozen=True)
+class Version:
+    """A self-contained set of ratings. Versions never share data: each is
+    fitted only on seasons where everything it uses was recorded."""
+
+    name: str
+    first: int              # first season, end year
+    tracking: bool
+    label: str
+
+    @property
+    def file(self) -> str:
+        return f"ratings_{self.name}.csv"
+
+
+VERSIONS = {
+    "tracking": Version("tracking", FIRST_FULL_TRACKING, True, "With tracking data"),
+    "box": Version("box", FIRST_SEASON_END, False, "Box score only"),
+}
 
 
 def results_dir(data_dir: Path) -> Path:
@@ -42,8 +65,12 @@ def built_seasons(data_dir: Path) -> list[str]:
                   key=season_end_year)
 
 
-def load_prepared(data_dir: Path, seasons: list[str], workers: int = 4) -> Prepared:
-    seasons = sorted(seasons, key=season_end_year)
+def load_prepared(data_dir: Path, seasons: list[str], version: Version,
+                  workers: int = 4) -> Prepared:
+    seasons = sorted((s for s in seasons if season_end_year(s) >= version.first),
+                     key=season_end_year)
+    if not seasons:
+        raise ValueError(f"The {version.name} version starts in {season_str(version.first)}")
     ends = [season_end_year(s) for s in seasons]
     if ends != list(range(ends[0], ends[-1] + 1)):
         missing = sorted(set(range(ends[0], ends[-1] + 1)) - set(ends))
@@ -51,7 +78,10 @@ def load_prepared(data_dir: Path, seasons: list[str], workers: int = 4) -> Prepa
                          + ", ".join(season_str(y) for y in missing))
     with ProcessPoolExecutor(min(workers, len(seasons)), mp_context=get_context("spawn")) as ex:
         loaded = list(ex.map(load_season, [data_dir] * len(seasons), seasons))
-    return prepare(loaded, first_seasons(data_dir), read_bio(data_dir / "raw" / "rosters"))
+    raw = data_dir / "raw"
+    pr = prepare(loaded, first_seasons(data_dir), read_bio(raw / "rosters"),
+                 read_tracking(raw) if version.tracking else None)
+    return replace(pr, tracking=version.tracking)
 
 
 def first_seasons(data_dir: Path) -> dict[int, int]:
@@ -88,13 +118,27 @@ def table(pr: Prepared, f: Fit, names: dict[int, str], draws: int = 4000,
           seed: int = 0) -> pd.DataFrame:
     """One row per player-season."""
     rng = np.random.default_rng(seed)
+    in_playoffs = playoff_ratings(pr, f)
+    spread = f.hyper.cov() * PLAYOFF_SCALE * 1e4
     frames = []
     for t, s in enumerate(pr.seasons):
-        p = len(s.pids)
+        p, both = s.n_real, len(s.pids)
         n_o = np.bincount(s.off.ravel(), minlength=p).astype(float)
         n_d = np.bincount(s.deff.ravel(), minlength=p).astype(float)
-        cov = f.cov[s.season] * 1e4
-        o, d, cov = _centred(f.off[s.season], f.deff[s.season], cov, n_o, n_d)
+        full = f.cov[s.season] * 1e4
+        real = np.r_[np.arange(p), both + np.arange(p)]
+        o, d, cov = _centred(f.off[s.season][:p], f.deff[s.season][:p],
+                             full[np.ix_(real, real)], n_o, n_d)
+        level_o = np.average(f.off[s.season][:p], weights=n_o)
+        level_d = np.average(f.deff[s.season][:p], weights=n_d)
+        po_o, po_d = in_playoffs[s.season][0] - level_o, in_playoffs[s.season][1] - level_d
+        # extra doubt about the playoff part, on top of the regular rating's
+        has = s.twin >= 0
+        extra = np.full(p, spread.sum())
+        k = s.twin[has]
+        i = np.flatnonzero(has)
+        block = lambda a, b: full[a, b] + full[both + a, both + b] + full[a, both + b] + full[both + a, b]
+        extra[has] = np.maximum(block(k, k) + 2 * block(i, k), 0.0)
         var_o, var_d = np.diag(cov)[:p], np.diag(cov)[p:]
         cod = np.diag(cov[:p, p:])
         cov_sum = cov[:p, :p] + cov[p:, p:] + cov[:p, p:] + cov[p:, :p]
@@ -110,7 +154,7 @@ def table(pr: Prepared, f: Fit, names: dict[int, str], draws: int = 4000,
             best[reg] = np.bincount(sims.argmax(1), minlength=len(reg)) / draws
 
         # the classic single-season estimate, for comparison
-        fm = pr.folds[t]
+        fm = [plain(s, x) for x in pr.folds[t]]
         m = fm[0]
         for k in range(1, N_FOLDS):
             m = m + fm[k]
@@ -124,20 +168,26 @@ def table(pr: Prepared, f: Fit, names: dict[int, str], draws: int = 4000,
               .groupby(["player_id", "team_id"])["n"].sum().reset_index()
               .sort_values("n").drop_duplicates("player_id", keep="last")
               .set_index("player_id")["team_id"])
-        bo = f.box_off.get(s.season)
+        bo = f.box_off[s.season][:p] if f.box_off else None
+        bd = f.box_def[s.season][:p] if f.box_def else None
+        ids = s.pids[:p]
         frames.append(pd.DataFrame({
-            "season": s.season, "player_id": s.pids,
-            "player": [names.get(int(q), f"Player {q}") for q in s.pids],
-            "team": [team_abbr(int(tm.get(q, 0)), season_end_year(s.season)) for q in s.pids],
+            "season": s.season, "player_id": ids,
+            "player": [names.get(int(q), f"Player {q}") for q in ids],
+            "team": [team_abbr(int(tm.get(q, 0)), season_end_year(s.season)) for q in ids],
             "games": box[box["off_poss"] + box["def_poss"] > 0].groupby("player_id")["game_id"]
-            .nunique().reindex(s.pids).fillna(0).astype(int).to_numpy(),
+            .nunique().reindex(ids).fillna(0).astype(int).to_numpy(),
             "off_poss": n_o.astype(int), "def_poss": n_d.astype(int),
             "orapm": o, "drapm": d, "rapm": o + d,
             "orapm_sd": np.sqrt(var_o), "drapm_sd": np.sqrt(var_d),
             "rapm_sd": np.sqrt(var_o + var_d + 2 * cod),
             "p_best": best,
+            "playoff_orapm": po_o, "playoff_drapm": po_d, "playoff_rapm": po_o + po_d,
+            "playoff_sd": np.sqrt(var_o + var_d + 2 * cod + extra),
+            "playoff_poss": np.bincount(s.off[s.playoffs].ravel(), minlength=p)
+            + np.bincount(s.deff[s.playoffs].ravel(), minlength=p),
             "box_orapm": (bo - np.average(bo, weights=n_o)) if bo is not None else np.nan,
-            "box_drapm": (f.box_def[s.season] - np.average(f.box_def[s.season], weights=n_d))
+            "box_drapm": (bd - np.average(bd, weights=n_d))
             if bo is not None else np.nan,
             "plain_orapm": raw_o, "plain_drapm": raw_d, "plain_rapm": raw_o + raw_d,
             "points_added": o * n_o / 100 + d * n_d / 100,
@@ -145,12 +195,12 @@ def table(pr: Prepared, f: Fit, names: dict[int, str], draws: int = 4000,
     return pd.concat(frames, ignore_index=True)
 
 
-def fit_ratings(data_dir: Path, seasons: list[str] | None = None, relearn: bool = False,
-                box: bool = True) -> tuple[pd.DataFrame, dict]:
+def fit_ratings(data_dir: Path, version: Version, seasons: list[str] | None = None,
+                relearn: bool = False, box: bool = True) -> tuple[pd.DataFrame, dict]:
     seasons = seasons or built_seasons(data_dir)
     if not seasons:
         raise FileNotFoundError("Nothing is built yet. Run `fablerapm build` first.")
-    pr = load_prepared(data_dir, seasons)
+    pr = load_prepared(data_dir, seasons, version)
     hyper = LEARNED if box else LEARNED_NO_BOX
     if relearn:
         hyper, _ = optimise(blocks_for(pr, box=box), hyper, log=logger.info)
@@ -175,9 +225,10 @@ def fit_ratings(data_dir: Path, seasons: list[str] | None = None, relearn: bool 
             for i, n in enumerate(FEATURES)}
     out = results_dir(data_dir)
     out.mkdir(parents=True, exist_ok=True)
-    suffix = "" if box else "_nobox"
-    ratings.to_csv(out / f"ratings{suffix}.csv", index=False, float_format="%.3f")
-    (out / f"model{suffix}.json").write_text(json.dumps(meta, indent=1))
+    name = version.name if box else "nobox"
+    ratings.to_csv(out / f"ratings_{name}.csv", index=False, float_format="%.3f",
+                   encoding="utf-8")
+    (out / f"model_{name}.json").write_text(json.dumps(meta, indent=1))
     return ratings, meta
 
 
@@ -205,9 +256,10 @@ def team_abbr(team_id: int, end_year: int) -> str:
     return _TEAMS.get(team_id, "?")
 
 
-def load_ratings(data_dir: Path, box: bool = True) -> pd.DataFrame:
-    path = results_dir(data_dir) / ("ratings.csv" if box else "ratings_nobox.csv")
+def load_ratings(data_dir: Path, version: str = "tracking") -> pd.DataFrame:
+    """``version``: tracking, box, or nobox (written by `fit --no-box`)."""
+    path = results_dir(data_dir) / f"ratings_{version}.csv"
     if not path.exists():
-        cmd = "fablerapm fit" + ("" if box else " --no-box")
-        raise FileNotFoundError(f"No ratings yet. Run `{cmd}` first.")
-    return pd.read_csv(path)
+        cmd = "fablerapm fit" + (" --no-box" if version == "nobox" else "")
+        raise FileNotFoundError(f"No {version} ratings yet. Run `{cmd}` first.")
+    return pd.read_csv(path, encoding="utf-8")

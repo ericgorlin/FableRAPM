@@ -3,13 +3,13 @@
     fablerapm download   fetch raw play-by-play (about 350 MB for all 30 seasons)
     fablerapm build      parse it into possessions
     fablerapm validate   check the parse against official NBA box scores
-    fablerapm fit        fit the model, write data/results/ratings.csv
-    fablerapm top        best players of a season
+    fablerapm fit        fit the model, write data/results/ratings_*.csv
+    fablerapm top        best players of a season (add --playoffs)
     fablerapm player     one player's career
     fablerapm matchup    what two lineups should do to each other
     fablerapm evaluate   compare rating methods on games they never saw
     fablerapm explorer   write the interactive web page
-    fablerapm update     add this season's games so far (needs cdn.nba.com)
+    fablerapm update     refresh the season in progress and refit
     fablerapm all        download + build + validate + fit + explorer
 """
 
@@ -26,7 +26,10 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from .config import current_season_end_year, default_data_dir, parse_seasons, season_str
+from .config import (
+    LAST_MIRROR_END, current_season_end_year, default_data_dir, parse_seasons, season_end_year,
+    season_str,
+)
 
 logger = logging.getLogger("fablerapm")
 
@@ -76,12 +79,17 @@ def cmd_download(a) -> int:
 
 def cmd_build(a) -> int:
     from .build import build, is_current
-    from .sources import download
+    from .sources import download, raw_files
 
     seasons = parse_seasons(a.seasons)
     need = [s for s in seasons if a.force or not is_current(a.data_dir, s)]
     if need:
         download(a.data_dir, need)      # skips whatever is already on disk
+    empty = [s for s in seasons if season_end_year(s) > LAST_MIRROR_END
+             and not raw_files(a.data_dir, s)]
+    if empty:
+        print(f"No games published yet for {', '.join(empty)}")
+        seasons = [s for s in seasons if s not in empty]
     t = time.time()
     rows = build(a.data_dir, seasons, workers=a.workers, force=a.force)
     if not rows:
@@ -113,11 +121,20 @@ def _built(a) -> list[str]:
 
 
 def cmd_fit(a) -> int:
-    from .ratings import fit_ratings, results_dir
-    t = time.time()
-    ratings, meta = fit_ratings(a.data_dir, _built(a), relearn=a.relearn, box=not a.no_box)
-    print(f"{meta['possessions']:,} possessions, {len(ratings):,} player-seasons "
-          f"in {time.time() - t:.0f}s -> {results_dir(a.data_dir)}")
+    from .ratings import VERSIONS, fit_ratings, results_dir
+    seasons = _built(a)
+    if a.no_box:
+        jobs = [(VERSIONS["box"], False)]
+    else:
+        names = [a.version] if a.version in VERSIONS else list(VERSIONS)
+        jobs = [(VERSIONS[n], True) for n in names
+                if any(season_end_year(s) >= VERSIONS[n].first for s in seasons)]
+    for version, box in jobs:
+        t = time.time()
+        ratings, meta = fit_ratings(a.data_dir, version, seasons, relearn=a.relearn, box=box)
+        print(f"{version.label if box else 'Lineup results only'}: "
+              f"{meta['possessions']:,} possessions, {len(ratings):,} player-seasons "
+              f"in {time.time() - t:.0f}s -> {results_dir(a.data_dir)}")
     last = ratings["season"].max()
     print(f"\nTop 10, {last}")
     _show(_leaders(ratings[ratings["season"] == last], 10))
@@ -125,20 +142,26 @@ def cmd_fit(a) -> int:
 
 
 def _leaders(r: pd.DataFrame, n: int, min_poss: float | None = None,
-             by: str = "rapm") -> pd.DataFrame:
+             by: str = "rapm", playoffs: bool = False) -> pd.DataFrame:
+    if playoffs:
+        r = r.assign(orapm=r["playoff_orapm"], drapm=r["playoff_drapm"],
+                     rapm=r["playoff_rapm"], rapm_sd=r["playoff_sd"])
     poss = (r["off_poss"] + r["def_poss"]) / 2
     floor = min_poss if min_poss is not None else 0.35 * poss.max()
     r = r[poss >= floor].sort_values(by, ascending=False).head(n)
     out = r[["player", "team", "season", "orapm", "drapm", "rapm", "rapm_sd"]].copy()
     out.insert(0, "#", range(1, len(out) + 1))
-    out["best in league"] = (100 * r["p_best"]).round().astype(int).astype(str) + "%"
+    if playoffs:
+        out["playoff poss"] = (r["playoff_poss"] / 2).astype(int)
+    else:
+        out["best in league"] = (100 * r["p_best"]).round().astype(int).astype(str) + "%"
     return out.rename(columns={"orapm": "off", "drapm": "def", "rapm": "total",
                                "rapm_sd": "+/-"})
 
 
 def cmd_top(a) -> int:
     from .ratings import load_ratings
-    r = load_ratings(a.data_dir, box=not a.no_box)
+    r = load_ratings(a.data_dir, a.version)
     if a.season == "ever":
         by = r.copy()
     else:
@@ -147,24 +170,26 @@ def cmd_top(a) -> int:
         if by.empty:
             raise SystemExit(f"No ratings for {season}")
     col = {"total": "rapm", "off": "orapm", "def": "drapm"}[a.by]
-    _show(_leaders(by, a.n, a.min_poss, col))
+    _show(_leaders(by, a.n, a.min_poss, col, a.playoffs))
     return 0
 
 
 def cmd_player(a) -> int:
     from .ratings import load_ratings
-    r = load_ratings(a.data_dir, box=not a.no_box)
+    r = load_ratings(a.data_dir, a.version)
     x = r[r["player_id"] == find_player(r, " ".join(a.name))].sort_values("season")
     print(x["player"].iloc[0])
-    out = x[["season", "team", "games", "orapm", "drapm", "rapm", "rapm_sd", "plain_rapm"]]
+    out = x[["season", "team", "games", "orapm", "drapm", "rapm", "rapm_sd", "playoff_rapm",
+             "plain_rapm"]]
     _show(out.rename(columns={"orapm": "off", "drapm": "def", "rapm": "total",
-                              "rapm_sd": "+/-", "plain_rapm": "plain RAPM"}))
+                              "rapm_sd": "+/-", "playoff_rapm": "in playoffs",
+                              "plain_rapm": "plain RAPM"}))
     return 0
 
 
 def cmd_matchup(a) -> int:
     from .ratings import load_ratings
-    r = load_ratings(a.data_dir, box=not a.no_box)
+    r = load_ratings(a.data_dir, a.version)
     net, var = np.zeros(2), np.zeros(2)
     for i, side in enumerate((a.lineup, a.versus)):
         if not side:
@@ -195,7 +220,7 @@ def cmd_matchup(a) -> int:
 
 def cmd_evaluate(a) -> int:
     from .evaluate import run_evaluation
-    run_evaluation(a.data_dir, _built(a), quick=a.quick)
+    run_evaluation(a.data_dir, _built(a), a.version, quick=a.quick)
     return 0
 
 
@@ -208,28 +233,29 @@ def cmd_explorer(a) -> int:
 def cmd_update(a) -> int:
     from .build import build, season_dir
     from .ratings import built_seasons, results_dir
-    from .sources import download, fetch_live, raw_files
+    from .sources import download, raw_files
     season = season_str(current_season_end_year())
-    download(a.data_dir, [season])   # rosters, for birth dates
-    print(f"{fetch_live(a.data_dir, season)} new games")
+    download(a.data_dir, [season], refresh=True)
+    if not raw_files(a.data_dir, season):
+        print(f"No games published yet for {season}")
+        return 0
     # Decide from what is on disk, not from this download, so that a run
     # interrupted halfway is finished by the next one.
-    if raw_files(a.data_dir, season):
-        build(a.data_dir, [season])
-    ratings = results_dir(a.data_dir) / "ratings.csv"
+    build(a.data_dir, [season])
+    ratings = results_dir(a.data_dir) / "ratings_tracking.csv"
     newest = max((season_dir(a.data_dir, s) / "games.parquet").stat().st_mtime
-                 for s in built_seasons(a.data_dir)) if built_seasons(a.data_dir) else 0
-    if not newest or (ratings.exists() and ratings.stat().st_mtime > newest):
+                 for s in built_seasons(a.data_dir))
+    if ratings.exists() and ratings.stat().st_mtime > newest:
         print("Ratings are up to date.")
         return 0
     a.relearn = a.no_box = False
-    a.seasons = "all"
+    a.seasons, a.version = "all", None
     return cmd_fit(a)
 
 
 def cmd_all(a) -> int:
     a.refresh = a.force = a.relearn = a.no_box = False
-    a.workers = a.out = None
+    a.workers = a.out = a.version = None
     for step in (cmd_download, cmd_build, cmd_validate, cmd_fit, cmd_explorer):
         code = step(a)
         if code:
@@ -257,29 +283,30 @@ def main(argv=None) -> int:
     p.add_argument("--force", action="store_true", help="re-parse seasons already built")
     p.add_argument("--workers", type=int, default=None)
     add("validate", cmd_validate, True)
+    which = "tracking (2016-17 on, default) or box (1996-97 on, box scores only)"
     p = add("fit", cmd_fit, True)
+    p.add_argument("--version", choices=["tracking", "box"], default=None, help="default: both")
     p.add_argument("--relearn", action="store_true",
                    help="re-estimate the prior's strengths (several minutes)")
     p.add_argument("--no-box", action="store_true",
                    help="lineup results only, ignoring box scores")
-    p = add("top", cmd_top)
-    readers = [p]
-    p.add_argument("season", nargs="?", default="latest", help="2015-16, latest, or ever")
-    p.add_argument("-n", type=int, default=20)
-    p.add_argument("--by", choices=["total", "off", "def"], default="total")
-    p.add_argument("--min-poss", type=float, default=None)
-    p = add("player", cmd_player)
-    readers.append(p)
-    p.add_argument("name", nargs="+")
-    p = add("matchup", cmd_matchup)
-    readers.append(p)
-    p.add_argument("lineup", help='"A, B, C, D, E"; add @2015-16 to pick a season')
-    p.add_argument("versus", nargs="?")
-    for p in readers:
-        p.add_argument("--no-box", action="store_true",
-                       help="read the ratings written by `fit --no-box`")
-    add("evaluate", cmd_evaluate, True).add_argument(
-        "--quick", action="store_true", help="hold-out test only, two folds")
+    top = add("top", cmd_top)
+    top.add_argument("season", nargs="?", default="latest", help="2015-16, latest, or ever")
+    top.add_argument("-n", type=int, default=20)
+    top.add_argument("--by", choices=["total", "off", "def"], default="total")
+    top.add_argument("--playoffs", action="store_true", help="rate for a playoff setting")
+    top.add_argument("--min-poss", type=float, default=None)
+    player = add("player", cmd_player)
+    player.add_argument("name", nargs="+")
+    match = add("matchup", cmd_matchup)
+    match.add_argument("lineup", help='"A, B, C, D, E"; add @2015-16 to pick a season')
+    match.add_argument("versus", nargs="?")
+    for p in (top, player, match):
+        p.add_argument("--version", choices=["tracking", "box", "nobox"], default="tracking",
+                       help=which + "; nobox is written by `fit --no-box`")
+    p = add("evaluate", cmd_evaluate, True)
+    p.add_argument("--version", choices=["tracking", "box"], default="box", help=which)
+    p.add_argument("--quick", action="store_true", help="hold-out test only, two folds")
     add("explorer", cmd_explorer).add_argument("--out", type=Path, default=None)
     add("update", cmd_update)
     add("all", cmd_all, True)

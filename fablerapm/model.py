@@ -115,14 +115,16 @@ class Block:
     WZ: np.ndarray | None = None     # W' W Zfull, (2p+f, 2k)
     ZZ: np.ndarray | None = None     # (2k, 2k)
     Zb: np.ndarray | None = None     # (2k,)
+    beta_sd: np.ndarray | None = None  # (2k,) prior sd of each box weight
+    scale: np.ndarray | None = None  # (p,) multiplier on each player's prior variance
 
 
 def make_block(season, pids, m: Moments, Z=None, fold_moments=None, fold_Z=None,
-               age=None) -> Block:
+               age=None, scale=None, beta_sd=None) -> Block:
     yhat = np.linalg.solve(m.A[-len(FIXED):, -len(FIXED):] + _LOOSE * np.eye(len(FIXED)),
                            m.b[-len(FIXED):])
     sigma2 = (m.yy - yhat @ m.b[-len(FIXED):]) / m.n
-    blk = Block(season, np.asarray(pids), m, sigma2, Z, age)
+    blk = Block(season, np.asarray(pids), m, sigma2, Z, age, beta_sd=beta_sd, scale=scale)
     if Z is not None:
         p, k = Z.shape
         blk.WZ = np.zeros((len(m.b), 2 * k))
@@ -153,6 +155,8 @@ class Fit:
     def_shift: dict[str, float] = field(default_factory=dict)  # see evaluate.fit_model
     # points per possession already explained by lineup overlap, one per row
     overlap: dict[str, np.ndarray] = field(default_factory=dict)
+    # first-pass rating of every real player / 5, the input to the playoff lift
+    first_pass: dict[str, np.ndarray] = field(default_factory=dict)
 
 
 class _Chain:
@@ -227,9 +231,13 @@ class Solver:
     def __init__(self, blocks: list[Block], hyper: Hyper,
                  loosen: dict[int, float] | None = None):
         self.blocks, self.h = blocks, hyper
+        scales = {int(p): float(v) for b in blocks if b.scale is not None
+                  for p, v in zip(b.pids, b.scale) if v != 1.0}
+        for p, v in (loosen or {}).items():
+            scales[p] = scales.get(p, 1.0) * v
         self.chain = _Chain(blocks)
         f = self.f = len(FIXED)
-        diags, self.off, self.prior_logdet, q = _prior_blocks(self.chain, hyper, loosen)
+        diags, self.off, self.prior_logdet, q = _prior_blocks(self.chain, hyper, scales)
         self.q = q
         self.maps = []
         self.chol = []
@@ -407,7 +415,8 @@ def _fit_beta(sv: Solver, blocks: list[Block]):
     k2 = blocks[0].ZZ.shape[0]
     rhs = [sv.expand(t, np.column_stack([b.m.b, b.WZ]) / b.sigma2) for t, b in enumerate(blocks)]
     sol = sv.solve(rhs)
-    H = sum(b.ZZ / b.sigma2 for b in blocks) + np.eye(k2) / BETA_SD ** 2
+    sd = blocks[0].beta_sd if blocks[0].beta_sd is not None else np.full(k2, BETA_SD)
+    H = sum(b.ZZ / b.sigma2 for b in blocks) + np.diag(1 / sd ** 2)
     g = sum(b.Zb / b.sigma2 for b in blocks)
     for r, x in zip(rhs, sol):
         H -= r[:, 1:].T @ x[:, 1:]
@@ -415,7 +424,7 @@ def _fit_beta(sv: Solver, blocks: list[Block]):
     H = (H + H.T) / 2
     beta = np.linalg.solve(H, g)
     quad = sum(r[:, 0] @ x[:, 0] for r, x in zip(rhs, sol))
-    ll = 0.5 * g @ beta - 0.5 * np.linalg.slogdet(H * BETA_SD ** 2)[1] + 0.5 * quad
+    ll = 0.5 * g @ beta - 0.5 * (np.linalg.slogdet(H)[1] + 2 * np.log(sd).sum()) + 0.5 * quad
     return beta, float(ll), H
 
 

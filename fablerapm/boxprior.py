@@ -47,8 +47,28 @@ _AST = ("ast", lambda c: c["ast"], "off_poss")
 ROLE = ["poss_per_game", "log_poss"]
 AGE_KNOTS = [22, 25, 28, 31, 34]
 AGE = ["age"] + [f"age_past_{k}" for k in AGE_KNOTS]
+# Official tracking and hustle counts, per minute. Volumes only: how often he
+# does it, not whether the shot went in. Rebound chances and box-outs are left
+# out on purpose: they only happen when a shot misses, so they smuggle the
+# result of a possession into the "before looking at results" guess.
+TRACKING = {
+    "tracking": ["drives", "passes", "touches", "time_of_poss", "d_fga", "cs_fga", "pu_fga"],
+    "hustle": ["deflections", "contested_shots_2_pt", "contested_shots_3_pt",
+               "charges_drawn", "loose_balls_recovered", "screen_assists"],
+}
+FIRST_FULL_TRACKING = 2017      # first season (end year) with both kinds
+TRACKED = [c for cols in TRACKING.values() for c in cols]
 CROSS = [("usage_x_ast", "usage", "ast"), ("usage_sq", "usage", "usage")]
-FEATURES = [r[0] for r in RATES] + ROLE + AGE + [c[0] for c in CROSS]
+# Filled in only for playoff twins, from a first-pass rating: how much the gaps
+# between players widen in the playoffs.
+LIFT = "playoff_lift"
+FEATURES = [r[0] for r in RATES] + ROLE + AGE + [c[0] for c in CROSS] + TRACKED + [LIFT]
+# Prior sd of each weight, in points per possession per sd of the stat. New
+# tracking stats overlap heavily with the box score, so they start on a short
+# leash; looser settings made next-season forecasts worse.
+WEIGHT_SD = np.array([0.0015 if f in TRACKED else 0.03 for f in FEATURES])
+FULL_SEASON = 1230              # games
+
 CARRY = 0.3
 
 
@@ -61,10 +81,13 @@ class PlayerHistory:
     ends: np.ndarray            # season end years
     birth: np.ndarray           # decimal birth year, nan if unknown
     first: np.ndarray           # first season (end year) on record
+    tracked: np.ndarray         # (season, player, stat) official season totals
+    minutes: np.ndarray         # (season, player, stat) minutes; 0 = not recorded
 
 
 def build_history(boxes: list[pd.DataFrame], ends: list[int], n_folds: int,
-                  bio: pd.DataFrame, first: dict[int, int]) -> PlayerHistory:
+                  bio: pd.DataFrame, first: dict[int, int],
+                  tracking: dict[str, dict[int, pd.DataFrame]] | None = None) -> PlayerHistory:
     pids = np.unique(np.concatenate([b["player_id"].to_numpy() for b in boxes]))
     arr = np.zeros((len(boxes), n_folds, len(pids), len(COUNTS)))
     for t, b in enumerate(boxes):
@@ -74,7 +97,37 @@ def build_history(boxes: list[pd.DataFrame], ends: list[int], n_folds: int,
     bio = bio.set_index("player_id")
     return PlayerHistory(
         pids, arr, np.asarray(ends), bio["birth"].reindex(pids).to_numpy(float),
-        np.array([first.get(int(p), 0) for p in pids]))
+        np.array([first.get(int(p), 0) for p in pids]), *_tracked(pids, ends, tracking or {}))
+
+
+def _tracked(pids, ends, tables) -> tuple[np.ndarray, np.ndarray]:
+    total = np.zeros((len(ends), len(pids), len(TRACKED)))
+    minutes = np.zeros_like(total)
+    for source, cols in TRACKING.items():
+        for end, df in tables.get(source, {}).items():
+            if end not in ends:
+                continue
+            t = list(ends).index(end)
+            df = df[df["player_id"].isin(pids)]
+            at = np.searchsorted(pids, df["player_id"].to_numpy())
+            for c in cols:
+                v = pd.to_numeric(df[c], errors="coerce").to_numpy(float) if c in df else None
+                if v is None or not np.nansum(v) > 0:
+                    continue        # column exists but was not collected that year
+                j = TRACKED.index(c)
+                total[t, at, j] = np.nan_to_num(v)
+                minutes[t, at, j] = df["min"].to_numpy(float)
+    return total, minutes
+
+
+def read_tracking(raw: Path) -> dict[str, dict[int, pd.DataFrame]]:
+    """{'tracking' | 'hustle': {season end year: one row per player}}."""
+    out: dict[str, dict[int, pd.DataFrame]] = {k: {} for k in TRACKING}
+    for f in sorted((raw / "tracking").glob("*.csv")):
+        out["tracking"][int(f.stem)] = pd.read_csv(f)
+    for f in sorted((raw / "hustle").glob("*.parquet")):
+        out["hustle"][int(f.stem)] = pd.read_parquet(f)
+    return out
 
 
 def read_bio(roster_dir: Path) -> pd.DataFrame:
@@ -86,6 +139,27 @@ def read_bio(roster_dir: Path) -> pd.DataFrame:
     d = pd.to_datetime(r["birth_date"], format="%b %d, %Y", errors="coerce")
     r["birth"] = d.dt.year + d.dt.dayofyear / 365.25
     return r.groupby("player_id")["birth"].last().reset_index()
+
+
+def _tracked_score(h: PlayerHistory, j: int, near, wt) -> np.ndarray:
+    """Shrunken z-score of one tracking stat; 0 (average) where unrecorded."""
+    have = [u for u in near if h.minutes[u, :, j].sum() > 0]
+    if not have:
+        return np.zeros(len(h.pids))
+    num, n = 0.0, 0.0
+    for u in have:
+        c, m = h.tracked[u, :, j], h.minutes[u, :, j]
+        mean = c.sum() / m.sum()
+        num, n = num + wt[u] * c / mean, n + wt[u] * m
+    u = max(have, key=lambda u: wt[u])
+    c, m = h.tracked[u, :, j], h.minutes[u, :, j]
+    ok = m > 0
+    mean = c.sum() / m.sum()
+    var = np.average((c[ok] / m[ok] / mean - 1) ** 2 - 1 / (mean * m[ok]), weights=m[ok])
+    var = max(var, 0.0025)
+    # at least a couple of games' worth of doubt even for very frequent events
+    k = max(1 / (mean * var), 100.0)
+    return ((num + k) / (n + k) - 1) / np.sqrt(var)
 
 
 def player_age(h: PlayerHistory, t: int) -> np.ndarray:
@@ -100,7 +174,8 @@ def player_age(h: PlayerHistory, t: int) -> np.ndarray:
 
 
 def features(h: PlayerHistory, t: int, keep: list[int], pids: np.ndarray,
-             usable: list[int] | None = None, carry: float = CARRY) -> np.ndarray:
+             usable: list[int] | None = None, carry: float = CARRY,
+             tracking: bool = True) -> np.ndarray:
     """(len(pids), len(FEATURES)) for season index ``t``.
 
     ``keep``: folds whose games may be used, in every season. ``usable``:
@@ -115,7 +190,8 @@ def features(h: PlayerHistory, t: int, keep: list[int], pids: np.ndarray,
     wt = {u: carry ** (dist[u] - dist[now]) if u != now else 1.0 for u in near}
     season = {u: h.counts[u][keep].sum(0) for u in near}
     cols = {u: {c: season[u][:, i] for c, i in _C.items()} for u in near}
-    idx = np.searchsorted(h.pids, pids)
+    real = pids > 0
+    idx = np.searchsorted(h.pids, pids[real])
 
     out = {}
     for name, fn, den in RATES + [_USAGE, _AST]:
@@ -139,12 +215,15 @@ def features(h: PlayerHistory, t: int, keep: list[int], pids: np.ndarray,
         k = 1 / (cur_mean * var)
         out[name] = (((num + k) / (n + k) - 1) / np.sqrt(var))[idx]
 
-    poss = sum(wt[u] * (cols[u]["off_poss"] + cols[u]["def_poss"]) / 2 for u in near)[idx]
     gp = sum(wt[u] * cols[u]["gp"] for u in near)[idx]
+    poss = sum(wt[u] * (cols[u]["off_poss"] + cols[u]["def_poss"]) / 2 for u in near)[idx]
     out["poss_per_game"] = (poss / (gp + 3) - 35) / 20
-    scale = h.counts[now].sum((0, 1))[_C["off_poss"]] / max(
-        season[now].sum(0)[_C["off_poss"]], 1.0)      # full season vs training folds
-    out["log_poss"] = np.log1p(poss * scale / 100) - 3.0
+    # Playing time on the scale of a full 82-game season, so that shortened
+    # and unfinished seasons (and training subsets) read the same.
+    full = {u: FULL_SEASON * 960 / max(cols[u]["off_poss"].sum(), 1.0) for u in near}
+    out["log_poss"] = np.log1p(sum(
+        wt[u] * full[u] * (cols[u]["off_poss"] + cols[u]["def_poss"]) / 2
+        for u in near)[idx] / 100) - 3.0
 
     age = np.clip(player_age(h, t)[idx], 18, 43)
     out["age"] = (age - 27) / 5
@@ -152,4 +231,9 @@ def features(h: PlayerHistory, t: int, keep: list[int], pids: np.ndarray,
         out[f"age_past_{kn}"] = np.maximum(age - kn, 0) / 5
     for name, a, c in CROSS:
         out[name] = out[a] * out[c]
-    return np.column_stack([out[f] for f in FEATURES])
+    for j, name in enumerate(TRACKED):
+        out[name] = (_tracked_score(h, j, near, wt)[idx] if tracking else np.zeros(len(idx)))
+    out[LIFT] = np.zeros(len(idx))
+    Z = np.zeros((len(pids), len(FEATURES)))       # playoff twins start at zero
+    Z[real] = np.column_stack([out[f] for f in FEATURES])
+    return Z

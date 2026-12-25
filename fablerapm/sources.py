@@ -3,19 +3,18 @@
 * **mirror** -- https://github.com/shufinskiy/nba_data publishes every
   season's play-by-play as one compressed CSV. Thirty seasons are a ~350 MB
   download that takes minutes, versus ~40,000 throttled API calls.
-* **live** -- cdn.nba.com's public JSON feed, for games too recent for the
-  mirror. Same format as the mirror's ``cdnnba`` files.
-* **rosters and official box scores** --
-  https://github.com/sportsdataverse/sportsdataverse-data, used for birth
-  dates and to audit the parser.
+* **SportsDataverse** --
+  https://github.com/sportsdataverse/sportsdataverse-data (CC BY 4.0): birth
+  dates, tracking and hustle stats, official box scores to audit the parser,
+  and play-by-play of the season in progress, refreshed daily.
 """
 
 from __future__ import annotations
 
 import ast
 import io
-import json
 import logging
+import re
 import tarfile
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -24,7 +23,7 @@ from pathlib import Path
 import pandas as pd
 import requests
 
-from .config import season_end_year
+from .config import LAST_MIRROR_END, season_end_year
 from .events import CDN_COLUMNS, V2_COLUMNS, V3_COLUMNS
 
 logger = logging.getLogger(__name__)
@@ -33,13 +32,13 @@ MIRROR = "https://raw.githubusercontent.com/shufinskiy/nba_data/main/datasets/"
 PLAYER_LIST = ("https://raw.githubusercontent.com/swar/nba_api/master/"
                "src/nba_api/stats/library/data.py")
 SPORTSDATAVERSE = "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/"
-LIVE = "https://cdn.nba.com/static/json/"
 FEEDS = {  # preference order; each game is taken from the first that has it
     "cdn": ("cdnnba", CDN_COLUMNS, 2021),
     "v2": ("nbastats", V2_COLUMNS, 1997),
     "v3": ("nbastatsv3", V3_COLUMNS, 1997),
 }
 LAST_V2 = 2025  # the playbyplayv2 endpoint was retired after 2024-25
+FIRST_TRACKING, FIRST_HUSTLE = 2014, 2017
 _HEADERS = {
     "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                    "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"),
@@ -82,10 +81,25 @@ def mirror_names(season: str) -> list[tuple[str, str]]:
     """(feed, file stem) pairs that may exist for a season."""
     end = season_end_year(season)
     out = []
+    if end > LAST_MIRROR_END:
+        return out
     for feed, (stem, _, first) in FEEDS.items():
         if end < first or (feed == "v2" and end > LAST_V2) or (feed == "v3" and end <= LAST_V2):
             continue
         out += [(feed, f"{stem}_{end - 1}"), (feed, f"{stem}_po_{end - 1}")]
+    return out
+
+
+def _extras(raw: Path, end: int) -> list[tuple[Path, str]]:
+    out = [(raw / "rosters" / f"{end}.csv", f"nba_stats_rosters/rosters_{end}.csv")]
+    if end >= FIRST_TRACKING:
+        out.append((raw / "tracking" / f"{end}.csv",
+                    f"nba_tracking_value/nba_tracking_value_{end}.csv"))
+    if end >= FIRST_HUSTLE:      # the 2015-16 file is a copy of 2016-17
+        out.append((raw / "hustle" / f"{end}.parquet",
+                    f"nba_stats_hustle/leaguehustlestatsplayer_regular-season_totals_{end}.parquet"))
+    if end > LAST_MIRROR_END:
+        out.append((raw / f"current_{end}.parquet", f"nba_stats_pbp/nba_play_by_play_{end}.parquet"))
     return out
 
 
@@ -97,10 +111,9 @@ def download(data_dir: Path, seasons: list[str], refresh: bool = False) -> None:
             path = raw_dir(data_dir) / f"{stem}.tar.xz"
             if refresh or not path.exists():
                 jobs.append((path, MIRROR + path.name))
-        roster = raw_dir(data_dir) / "rosters" / f"{season_end_year(season)}.csv"
-        if refresh or not roster.exists():
-            jobs.append((roster, f"{SPORTSDATAVERSE}nba_stats_rosters/"
-                                 f"rosters_{season_end_year(season)}.csv"))
+        for path, url in _extras(raw_dir(data_dir), season_end_year(season)):
+            if refresh or not path.exists():
+                jobs.append((path, SPORTSDATAVERSE + url))
     if not (raw_dir(data_dir) / "players.csv").exists() or refresh:
         _download_players(data_dir)
     if not jobs:
@@ -148,7 +161,7 @@ def raw_files(data_dir: Path, season: str) -> dict[str, int]:
     arrives."""
     raw = raw_dir(data_dir)
     paths = [raw / f"{stem}.tar.xz" for _, stem in mirror_names(season)]
-    paths += sorted((raw / "live" / season).glob("*.json"))
+    paths.append(raw / f"current_{season_end_year(season)}.parquet")
     return {p.name: p.stat().st_size for p in paths if p.exists()}
 
 
@@ -179,45 +192,22 @@ def season_feeds(data_dir: Path, season: str) -> dict[str, pd.DataFrame]:
         path = raw_dir(data_dir) / f"{stem}.tar.xz"
         if path.exists():
             frames.setdefault(feed, []).append(read_archive(path, FEEDS[feed][1]))
-    live = sorted((raw_dir(data_dir) / "live" / season).glob("*.json"))
-    if live:
-        rows = []
-        for p in live:
-            game = json.loads(p.read_bytes())["game"]
-            for a in game["actions"]:
-                rows.append([game["gameId"] if c == "gameId" else a.get(c)
-                             for c in CDN_COLUMNS])
-        frames.setdefault("cdn", []).append(pd.DataFrame(rows, columns=CDN_COLUMNS))
+    current = raw_dir(data_dir) / f"current_{season_end_year(season)}.parquet"
+    if current.exists():
+        frames.setdefault("v3", []).append(_current_season(current))
     return {f: pd.concat(x, ignore_index=True) for f, x in frames.items()}
 
 
-def fetch_live(data_dir: Path, season: str, workers: int = 4) -> int:
-    """Download finished games of the CURRENT season from cdn.nba.com.
+def _current_season(path: Path) -> pd.DataFrame:
+    """SportsDataverse play-by-play is stats.nba.com v3 with snake_case names.
 
-    Incremental: only games not on disk yet. Returns how many were added.
+    A game still being played when the file was made has no final period end;
+    leave it for the next refresh.
     """
-    r = _get(LIVE + "staticData/scheduleLeagueV2.json")
-    if r is None:
-        raise RuntimeError("cdn.nba.com returned no schedule")
-    league = r.json()["leagueSchedule"]
-    if league.get("seasonYear") != season:
-        raise RuntimeError(f"cdn.nba.com is serving {league.get('seasonYear')}, not {season}; "
-                           "use the mirror for past seasons")
-    out = raw_dir(data_dir) / "live" / season
-    todo = [
-        g["gameId"] for day in league["gameDates"] for g in day["games"]
-        # 002 regular season, 004 playoffs, 005 play-in, 006 cup final
-        if g["gameStatus"] == 3 and g["gameId"][:3] in ("002", "004", "005", "006")
-        and not (out / f"{g['gameId']}.json").exists()
-    ]
-
-    def fetch(gid):
-        r = _get(f"{LIVE}liveData/playbyplay/playbyplay_{gid}.json")
-        if r is None:
-            logger.warning("no play-by-play for %s", gid)
-            return 0
-        _save(out / f"{gid}.json", r.content)
-        return 1
-
-    with ThreadPoolExecutor(workers) as ex:
-        return sum(ex.map(fetch, todo))
+    snake = {re.sub(r"(?<!^)(?=[A-Z])", "_", c).lower(): c for c in V3_COLUMNS}
+    df = pd.read_parquet(path, columns=list(snake)).rename(columns=snake)
+    ended = df[(df["actionType"] == "period") & (df["subType"] == "end")]
+    ended = ended.groupby("gameId")["period"].max()
+    last = df.groupby("gameId")["period"].max()
+    done = [g for g, p in last.items() if p >= 4 and ended.get(g, 0) == p]
+    return df[df["gameId"].isin(done)][V3_COLUMNS]

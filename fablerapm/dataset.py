@@ -22,10 +22,18 @@ N_FOLDS = 5
 
 @dataclass
 class Season:
-    """One season of possessions. Lineups are column indices into ``pids``."""
+    """One season of possessions. Lineups are column indices into ``pids``.
+
+    Everyone who appears in the playoffs is listed twice: once as himself and
+    once as a "playoff twin" with a negated id. On a playoff possession both
+    are on the floor, so the twin's rating is how much he differs from his
+    regular-season self.
+    """
 
     season: str
-    pids: np.ndarray        # player ids active this season, sorted
+    pids: np.ndarray        # real ids, sorted, then the playoff twins
+    n_real: int
+    twin: np.ndarray        # (n_real,) column of each player's twin, or -1
     off: np.ndarray         # (n, 5) indices into pids
     deff: np.ndarray        # (n, 5)
     y: np.ndarray           # points on the possession
@@ -45,15 +53,33 @@ class Season:
     def n(self) -> int:
         return len(self.y)
 
+    @property
+    def playoffs(self) -> np.ndarray:
+        return self.fixed[:, FIXED.index("playoffs")] > 0
+
     def X(self, rows: np.ndarray | None = None) -> sparse.csr_matrix:
         """Player design: +1 offence, -1 defence, so both read 'higher = better'."""
-        off, deff = self.off, self.deff
-        if rows is not None:
-            off, deff = off[rows], deff[rows]
-        n, p = len(off), len(self.pids)
-        idx = np.hstack([off, deff + p]).ravel()
-        val = np.tile(np.r_[np.ones(5), -np.ones(5)], n)
-        return sparse.csr_matrix((val, idx, np.arange(0, 10 * n + 1, 10)), shape=(n, 2 * p))
+        rows = np.arange(self.n) if rows is None else rows
+        off, deff, po = self.off[rows], self.deff[rows], self.playoffs[rows]
+        n, p = len(rows), len(self.pids)
+        i = np.repeat(np.arange(n), 5)
+        j = np.flatnonzero(po)
+        k = np.repeat(j, 5)
+        r = np.concatenate([i, i, k, k])
+        c = np.concatenate([off.ravel(), p + deff.ravel(),
+                            self.twin[off[j]].ravel(), p + self.twin[deff[j]].ravel()])
+        v = np.concatenate([np.ones(5 * n), -np.ones(5 * n),
+                            np.ones(5 * len(j)), -np.ones(5 * len(j))])
+        return sparse.csr_matrix((v, (r, c)), shape=(n, 2 * p))
+
+    def net(self, off: np.ndarray, deff: np.ndarray, rows=slice(None)) -> np.ndarray:
+        """Attack minus defence on each possession, playoff twins included."""
+        o, d = self.off[rows], self.deff[rows]
+        out = off[o].sum(1) - deff[d].sum(1)
+        po = self.playoffs[rows]
+        if po.any():
+            out[po] += off[self.twin[o[po]]].sum(1) - deff[self.twin[d[po]]].sum(1)
+        return out
 
 
 def fixed_effects(home_off, playoffs, margin, period, start_sec) -> np.ndarray:
@@ -111,8 +137,11 @@ def load_season(data_dir: Path, season: str, seed: int = 0) -> Season:
     start = poss["start_sec"].to_numpy(float)
     home_off = poss["home_off"].to_numpy(bool)
     playoffs = (games["phase"] == "playoffs").to_numpy()[gcode]
+    in_po = np.unique(np.concatenate([off_ids[playoffs].ravel(), def_ids[playoffs].ravel()]))
+    twin = np.full(len(pids), -1)
+    twin[np.searchsorted(pids, in_po)] = len(pids) + np.arange(len(in_po))
     return Season(
-        season=season, pids=pids,
+        season=season, pids=np.r_[pids, -in_po], n_real=len(pids), twin=twin,
         off=np.searchsorted(pids, off_ids), deff=np.searchsorted(pids, def_ids),
         y=poss["pts"].to_numpy(float),
         fixed=fixed_effects(home_off, playoffs, margin, period, start),

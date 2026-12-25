@@ -28,7 +28,9 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
-from .boxprior import CARRY, FEATURES, PlayerHistory, build_history, features, player_age
+from .boxprior import (
+    CARRY, FEATURES, LIFT, WEIGHT_SD, PlayerHistory, build_history, features, player_age,
+)
 from .dataset import FIXED, N_FOLDS, Moments, Season, moments
 from .luck import DEFENCE, Luck, response
 from .model import Block, Fit, Hyper, combine, fit, make_block
@@ -40,8 +42,7 @@ LAMBDAS = np.array([250, 500, 1000, 2000, 3000, 4500, 6500, 9000, 13000, 20000, 
 
 def predict(s: Season, rows, off: np.ndarray, deff: np.ndarray, fixed: np.ndarray) -> np.ndarray:
     """Expected points per possession; ratings in points per 100."""
-    return (s.fixed[rows] @ fixed
-            + (off[s.off[rows]].sum(1) - deff[s.deff[rows]].sum(1)) / 100)
+    return s.fixed[rows] @ fixed + s.net(off, deff, rows) / 100
 
 
 def score(s: Season, rows, pred, base) -> np.ndarray:
@@ -96,20 +97,24 @@ class Prepared:
     folds: list[list]            # moments per season per fold
     first: dict[int, int]        # player id -> first season (end year)
     history: PlayerHistory
+    tracking: bool = True        # use tracking and hustle stats where they exist
 
     def feature(self, t: int, drop=(), usable=None, carry: float = CARRY) -> np.ndarray:
         """Box features for season ``t`` from all games except the dropped folds."""
         keep = [k for k in range(N_FOLDS) if k not in drop]
-        return features(self.history, t, keep, self.seasons[t].pids, usable, carry)
+        return features(self.history, t, keep, self.seasons[t].pids, usable, carry,
+                        self.tracking)
 
 
 def _end(s: Season) -> int:
     return int(s.season[:4]) + 1
 
 
-def prepare(seasons: list[Season], first: dict[int, int], bio: pd.DataFrame) -> Prepared:
+def prepare(seasons: list[Season], first: dict[int, int], bio: pd.DataFrame,
+            tracking=None) -> Prepared:
     folds = [[moments(s, np.flatnonzero(s.fold == k)) for k in range(N_FOLDS)] for s in seasons]
-    hist = build_history([s.box for s in seasons], [_end(s) for s in seasons], N_FOLDS, bio, first)
+    hist = build_history([s.box for s in seasons], [_end(s) for s in seasons], N_FOLDS, bio, first,
+                         tracking)
     return Prepared(seasons, folds, first, hist)
 
 
@@ -130,7 +135,31 @@ def with_response(pr: Prepared, ys: list[np.ndarray], use=None) -> Prepared:
             new.append(Moments(m.A, np.r_[s.X(rows).T @ yk, s.fixed[rows].T @ yk],
                                float(yk @ yk), m.n))
         folds.append(new)
-    return Prepared(pr.seasons, folds, pr.first, pr.history)
+    return Prepared(pr.seasons, folds, pr.first, pr.history, pr.tracking)
+
+
+# Prior variance of "how much he differs in the playoffs", relative to that of
+# "how much he differs from his box score". Learned: likelihood is flat between
+# 0.2 and 0.8, hidden playoff games prefer the low end.
+PLAYOFF_SCALE = 0.2
+
+
+def _relative_total(s: Season, off: np.ndarray, deff: np.ndarray) -> np.ndarray:
+    n = s.n_real
+    total = off[:n] + deff[:n]
+    return (total - np.average(total, weights=np.bincount(s.off.ravel(), minlength=n))) / 5
+
+
+def playoff_lift(s: Season, off: np.ndarray, deff: np.ndarray) -> np.ndarray:
+    """Each player's regular rating, handed to his playoff twin (in units of
+    five points). Stars gain in the playoffs beyond their rating; this is the
+    column that lets the model learn by how much."""
+    n = s.n_real
+    total = _relative_total(s, off, deff)
+    out = np.zeros(len(s.pids))
+    has = s.twin >= 0
+    out[s.twin[has]] = total[has]
+    return out
 
 
 def _without_margin(m: Moments) -> Moments:
@@ -144,11 +173,12 @@ def _without_margin(m: Moments) -> Moments:
 
 def blocks_for(pr: Prepared, box: bool = True, hold: int | None = None,
                idx: list[int] | None = None, carry: float = CARRY,
-               margin: bool = True) -> list[Block]:
+               margin: bool = True, lift: list[np.ndarray] | None = None) -> list[Block]:
     """Model blocks on all games, or on all but one held-out fold.
 
     ``idx`` restricts both the seasons modelled and the seasons features may
-    look at.
+    look at. ``lift`` holds, per season, the first-pass rating behind each
+    playoff twin.
     """
     out = []
     for t in (idx if idx is not None else range(len(pr.seasons))):
@@ -159,14 +189,23 @@ def blocks_for(pr: Prepared, box: bool = True, hold: int | None = None,
         m = fm[ks[0]]
         for k in ks[1:]:
             m = m + fm[k]
-        age = player_age(pr.history, t)[np.searchsorted(pr.history.pids, s.pids)]
+        ids = np.abs(s.pids)
+        age = player_age(pr.history, t)[np.searchsorted(pr.history.pids, ids)]
+        scale = np.where(s.pids < 0, PLAYOFF_SCALE, 1.0)
         if box:
             base = () if hold is None else (hold,)
-            Z = pr.feature(t, base, idx, carry)
-            fZ = [pr.feature(t, base + (k,), idx, carry) for k in ks]
-            out.append(make_block(s.season, s.pids, m, Z, [fm[k] for k in ks], fZ, age))
+
+            def Z(drop):
+                z = pr.feature(t, drop, idx, carry)
+                if lift is not None:
+                    z[:, FEATURES.index(LIFT)] = lift[t]
+                return z
+
+            out.append(make_block(
+                s.season, s.pids, m, Z(base), [fm[k] for k in ks],
+                [Z(base + (k,)) for k in ks], age, scale, np.r_[WEIGHT_SD, WEIGHT_SD]))
         else:
-            out.append(make_block(s.season, s.pids, m, age=age))
+            out.append(make_block(s.season, s.pids, m, age=age, scale=scale))
     return out
 
 
@@ -176,15 +215,28 @@ def _nuisance(m: Moments, rhs: np.ndarray) -> np.ndarray:
     return np.linalg.lstsq(m.A[-len(FIXED):, -len(FIXED):], rhs, rcond=None)[0]
 
 
+def plain(s: Season, m: Moments) -> Moments:
+    """The same data without playoff twins, for the classic methods."""
+    p, n = len(s.pids), s.n_real
+    i = np.r_[np.arange(n), p + np.arange(n), 2 * p + np.arange(len(FIXED))]
+    return Moments(m.A[np.ix_(i, i)], m.b[i], m.yy, m.n)
+
+
+def _pad(s: Season, w: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Split classic coefficients into (off, def, fixed), zeros for twins."""
+    n, extra = s.n_real, np.zeros(len(s.pids) - s.n_real)
+    return np.r_[100 * w[:n], extra], np.r_[100 * w[n:2 * n], extra], w[2 * n:]
+
+
 def _previous(pr: Prepared, t: int) -> np.ndarray:
     """Last season's plain RAPM, lined up with this season's columns."""
     s, q = pr.seasons[t], pr.seasons[t - 1]
-    fm = pr.folds[t - 1]
+    fm = [plain(q, m) for m in pr.folds[t - 1]]
     m = fm[0] + fm[1] + fm[2] + fm[3] + fm[4]
     w = ridge(m.A, m.b, cv_lambda(fm))
-    n, p = len(q.pids), len(s.pids)
+    n, p = q.n_real, s.n_real
     out = np.zeros(2 * p + len(FIXED))
-    _, i, j = np.intersect1d(s.pids, q.pids, return_indices=True)
+    _, i, j = np.intersect1d(s.pids[:p], q.pids[:n], return_indices=True)
     out[i], out[p + i] = w[j], w[n + j]
     return out
 
@@ -218,6 +270,9 @@ def fit_model(pr: Prepared, hyper: Hyper, box: bool = True, luck: Luck | None = 
     2. Rate offence on actual points.
     3. Rate defence with half of the opponents' three-point luck removed.
 
+    Each rating is made twice: a first pass finds out how good everyone is,
+    and the second uses that to learn how much more it shows in the playoffs.
+
     ``margin=False`` leaves out the correction for playing with a lead.
     """
     use = list(range(len(pr.seasons))) if idx is None else list(idx)
@@ -231,24 +286,67 @@ def fit_model(pr: Prepared, hyper: Hyper, box: bool = True, luck: Luck | None = 
     base = pr
     if lost:
         base = with_response(pr, [less(t, s.y) for t, s in enumerate(pr.seasons)], use)
-    f = fit(blocks_for(base, box, hold, idx, carry, margin), hyper, want_cov=want_cov)
+    lift, rated = None, {}
+    if box:
+        first = fit(blocks_for(base, box, hold, idx, carry, margin), hyper)
+        lift = {t: playoff_lift(pr.seasons[t], first.off[pr.seasons[t].season],
+                                first.deff[pr.seasons[t].season]) for t in use}
+        rated = {pr.seasons[t].season: _relative_total(
+            pr.seasons[t], first.off[pr.seasons[t].season],
+            first.deff[pr.seasons[t].season]) for t in use}
+    f = fit(blocks_for(base, box, hold, idx, carry, margin, lift), hyper, want_cov=want_cov)
     if luck is not None:
         ys = [less(t, response(s, luck, hold)) if t in use else s.y
               for t, s in enumerate(pr.seasons)]
-        g = fit(blocks_for(with_response(pr, ys, use), box, hold, idx, carry, margin), hyper,
+        g = fit(blocks_for(with_response(pr, ys, use), box, hold, idx, carry, margin, lift), hyper,
                 want_cov=want_cov)
         # each fit has its own arbitrary zero: put the defence on the first one's
         for t in use:
             s = pr.seasons[t]
             w = np.bincount(s.deff.ravel(), minlength=len(s.pids))
             shift = np.average(f.deff[s.season] - g.deff[s.season], weights=w)
+            shift = np.where(s.pids > 0, shift, 0.0)     # twins are differences already
             g.deff[s.season] = g.deff[s.season] + shift
-            g.def_shift[s.season] = float(shift)
+            g.def_shift[s.season] = float(shift[0])
             if box:
                 g.box_def[s.season] = g.box_def[s.season] + shift
         f = combine(f, g)
     f.overlap = {pr.seasons[t].season: v for t, v in lost.items()}
+    f.first_pass = rated
     return f
+
+
+def playoff_ratings(pr: Prepared, f: Fit) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+    """How good everybody is, or would be, in a playoff setting.
+
+    For players who appeared in that season's playoffs this is what the model
+    estimated. For the rest: his regular rating, plus the lift players of his
+    quality get, plus what his own nearest playoffs said about him, faded by
+    the years in between.
+    """
+    lift_o = 100 * f.beta[-1 - len(f.beta) // 2] if f.beta is not None else 0.0
+    lift_d = 100 * f.beta_def[-1] if f.beta_def is not None else 0.0
+    own: dict[int, list] = {}
+    for i, s in enumerate(pr.seasons):
+        r = f.first_pass.get(s.season, np.zeros(s.n_real))
+        for j in np.flatnonzero(s.twin >= 0):
+            k = s.twin[j]
+            own.setdefault(int(s.pids[j]), []).append((
+                _end(s), f.off[s.season][k] - lift_o * r[j], f.deff[s.season][k] - lift_d * r[j]))
+    out = {}
+    for s in pr.seasons:
+        n = s.n_real
+        r = f.first_pass.get(s.season, np.zeros(n))
+        o, d = f.off[s.season][:n] + lift_o * r, f.deff[s.season][:n] + lift_d * r
+        for j, p in enumerate(s.pids[:n]):
+            seen = own.get(int(p))
+            if seen:
+                year, uo, ud = min(seen, key=lambda x: abs(x[0] - _end(s)))
+                gap = abs(year - _end(s))
+                o[j] += f.hyper.rho_o ** gap * uo
+                d[j] += f.hyper.rho_d ** gap * ud
+        out[s.season] = o, d
+    return out
 
 
 # ------------------------------------------------------------------ tests ---
@@ -275,15 +373,17 @@ def holdout(pr: Prepared, variants: dict[str, dict], seasons_scored: list[int] |
                 fx = _nuisance(m, m.b[-len(FIXED):])
                 base = s.fixed[rows] @ fx
                 if "ridge" in v:
-                    p = len(s.pids)
-                    lam = v.get("lam") or cv_lambda(fm)
+                    p = s.n_real
+                    flat = [plain(s, x) for x in fm]
+                    m = plain(s, m)
+                    lam = v.get("lam") or cv_lambda(flat)
                     w = ridge(m.A, m.b, lam)
                     if v["ridge"] == "two-phase":
                         pri = np.r_[w[:2 * p], np.zeros(len(FIXED))] * v.get("scale", 1.0)
                         w = ridge(m.A, m.b, lam, prior=pri)
                     elif v["ridge"] == "last-season" and t > 0:
                         w = ridge(m.A, m.b, lam, prior=v["scale"] * _previous(pr, t))
-                    pred = predict(s, rows, 100 * w[:p], 100 * w[p:2 * p], w[2 * p:])
+                    pred = predict(s, rows, *_pad(s, w))
                 elif v.get("part") == "box":
                     pred = predict(s, rows, f.box_off[s.season], f.box_def[s.season],
                                    f.fixed[s.season])
@@ -315,10 +415,11 @@ def project(pr: Prepared, f: Fit, t: int, past: list[int], hyper: Hyper, max_gap
     box = f.beta is not None
     for i in reversed(past):
         s = pr.seasons[i]
+        have = f.pids.get(s.season)
         gap = _end(pr.seasons[t]) - _end(s)
-        if gap > max_gap or s.season not in f.pids:
+        if gap > max_gap or have is None:
             break
-        _, a, b = np.intersect1d(pids, s.pids, return_indices=True)
+        _, a, b = np.intersect1d(pids, have, return_indices=True)
         new = ~known[a]
         a, b = a[new], b[new]
         bo = f.box_off[s.season][b] if box else 0.0
@@ -327,10 +428,13 @@ def project(pr: Prepared, f: Fit, t: int, past: list[int], hyper: Hyper, max_gap
         ud[a] = hyper.rho_d ** gap * (f.deff[s.season][b] - bd)
         known[a] = True
     if box:
-        Z = features(pr.history, t, list(range(N_FOLDS)), pids, past)
+        Z = features(pr.history, t, list(range(N_FOLDS)), pids, past, tracking=pr.tracking)
         k = Z.shape[1]
         uo, ud = uo + 100 * Z @ f.beta[:k], ud + 100 * Z @ f.beta_def[k:]
-        ud += f.def_shift.get(pr.seasons[past[-1]].season, 0.0)
+        ud[pids > 0] += f.def_shift.get(pr.seasons[past[-1]].season, 0.0)
+        z = playoff_lift(pr.seasons[t], uo, ud)
+        uo += 100 * z * f.beta[k - 1]
+        ud += 100 * z * f.beta_def[-1]
     return uo, ud, known
 
 
@@ -346,8 +450,8 @@ def rookie_level(pr: Prepared, f: Fit, past: list[int]) -> tuple[float, float]:
         s = pr.seasons[i]
         if _end(s) == earliest:
             continue
-        w = np.bincount(s.off.ravel(), minlength=len(s.pids)).astype(float)
-        w *= np.array([pr.first.get(int(p)) == _end(s) for p in s.pids])
+        w = np.bincount(s.off.ravel(), minlength=len(f.pids[s.season])).astype(float)
+        w *= np.array([pr.first.get(int(p)) == _end(s) for p in f.pids[s.season]])
         num += [w @ f.off[s.season], w @ f.deff[s.season]]
         den += w.sum()
     return tuple(num / den) if den else (0.0, 0.0)
@@ -356,14 +460,14 @@ def rookie_level(pr: Prepared, f: Fit, past: list[int]) -> tuple[float, float]:
 def pooled_ridge(pr: Prepared, idx: list[int]) -> Fit:
     """Plain RAPM on several seasons at once, one rating per player."""
     pool = [pr.seasons[i] for i in idx]
-    ids = np.unique(np.concatenate([s.pids for s in pool]))
+    ids = np.unique(np.concatenate([s.pids[:s.n_real] for s in pool]))
     f0, p = len(FIXED), len(ids)
     fold_m = []
     for k in range(N_FOLDS):
         A, b, yy, n = np.zeros((2 * p + f0,) * 2), np.zeros(2 * p + f0), 0.0, 0
         for i, s in zip(idx, pool):
-            m = pr.folds[i][k]
-            c = np.searchsorted(ids, s.pids)
+            m = plain(s, pr.folds[i][k])
+            c = np.searchsorted(ids, s.pids[:s.n_real])
             w = np.r_[c, p + c, 2 * p + np.arange(f0)]
             A[np.ix_(w, w)] += m.A
             b[w] += m.b
@@ -373,9 +477,9 @@ def pooled_ridge(pr: Prepared, idx: list[int]) -> Fit:
     for m in fold_m[1:]:
         tot = tot + m
     w = 100 * ridge(tot.A, tot.b, cv_lambda(fold_m))
-    at = {s.season: np.searchsorted(ids, s.pids) for s in pool}
+    at = {s.season: np.searchsorted(ids, s.pids[:s.n_real]) for s in pool}
     return Fit(Hyper(rho_o=1.0, rho_d=1.0), [s.season for s in pool],
-               {s.season: s.pids for s in pool},
+               {s.season: s.pids[:s.n_real] for s in pool},
                {s: w[:p][c] for s, c in at.items()}, {s: w[p:2 * p][c] for s, c in at.items()}, {})
 
 
@@ -403,7 +507,8 @@ def forecast(pr: Prepared, hyper: Hyper, hyper_no_box: Hyper, window: int = 8,
         for name, (f, h) in fits.items():
             o, d, known = project(pr, f, t, past, h or f.hyper)
             ro, rd = rookie_level(pr, f, past if h else past[-3 if "3" in name else -1:])
-            cands[name] = np.where(known, o, ro), np.where(known, d, rd)
+            fill = ~known & (target.pids > 0)
+            cands[name] = np.where(fill, ro, o), np.where(fill, rd, d)
         for name, (o, d) in (extra(t) if extra else {}).items():
             cands[name] = o, d
 
@@ -412,10 +517,11 @@ def forecast(pr: Prepared, hyper: Hyper, hyper_no_box: Hyper, window: int = 8,
         base = F @ (P @ y)
         rows = np.arange(target.n)
         for name, (o, d) in cands.items():
-            x = (o[target.off].sum(1) - d[target.deff].sum(1)) / 100
+            x = target.net(o, d) / 100
             if name in fits and fits[name][1] is not None:
                 x = x + OVERLAP / 100 * overlap_shape(
-                    target, features(pr.history, t, list(range(N_FOLDS)), target.pids, past))
+                    target, features(pr.history, t, list(range(N_FOLDS)), target.pids, past,
+                                     tracking=pr.tracking))
             xr = x - F @ (P @ x)
             g = score(target, rows, base + xr, base)
             gains.setdefault(name, []).append(g)
@@ -429,11 +535,11 @@ def forecast(pr: Prepared, hyper: Hyper, hyper_no_box: Hyper, window: int = 8,
     return {k: np.concatenate(v) for k, v in gains.items()}, pd.DataFrame(detail)
 
 
-def run_evaluation(data_dir, seasons: list[str], quick: bool = False) -> None:
+def run_evaluation(data_dir, seasons: list[str], version: str, quick: bool = False) -> None:
     """The comparison printed by ``fablerapm evaluate``."""
-    from .ratings import LEARNED, LEARNED_NO_BOX, load_prepared
+    from .ratings import LEARNED, LEARNED_NO_BOX, VERSIONS, load_prepared
 
-    pr = load_prepared(data_dir, seasons)
+    pr = load_prepared(data_dir, seasons, VERSIONS[version])
     variants = {
         "plain RAPM": {"ridge": "plain"},
         "last season as prior": {"ridge": "last-season", "scale": 0.7},
