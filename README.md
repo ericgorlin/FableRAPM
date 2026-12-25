@@ -1,395 +1,155 @@
 # FableRAPM
 
-NBA RAPM (Regularized Adjusted Plus-Minus) pipeline with **offensive and
-defensive splits per 100 possessions**, for every season with play-by-play
-data (1996-97 to present), regular season **and** playoffs.
+Ratings for every NBA player since 1996-97, from one question: **how much does
+his team outscore opponents when he is on the floor, once the other nine
+players are accounted for?**
 
-No box-score approximations anywhere in the data path: play-by-play-derived
-lineup attribution with audited score reconciliation — possessions, lineups,
-and points are parsed from raw stats.nba.com play-by-play (period
-starters, substitutions during free throws, and possession-counting edge
-cases are resolved by [pbpstats](https://github.com/dblackrun/pbpstats),
-which was built for exactly this). Raw API responses are cached on disk, so
-the dataset is fully regenerable offline and cheap to keep up to date.
+The statistic is called RAPM (regularised adjusted plus-minus). Ratings are in
+points per 100 possessions compared with an average player, split into offence
+and defence.
 
-## Install
-
-```bash
-pip install -e ".[dev]"
-```
+- **37,983 games, 7.2 million possessions, no games lost to parsing.** The
+  ten players on the floor are worked out for every possession, and checked
+  against the NBA's official box scores.
+- **42% better than plain RAPM at predicting games it has never seen**, and
+  53% better at predicting a whole future season from the past.
+- **Every rating has an honest ±**, and every design choice was tested on
+  hidden games. [IDEAS.md](IDEAS.md) lists what was kept, what was parked, and
+  why.
 
 ## Quick start
 
+Python 3.10 or newer.
+
 ```bash
-# Tiny live end-to-end test (~8 API requests: 3 regular season + 2 playoff
-# games of 2023-24, full pipeline through a RAPM fit with sanity checks)
-fablerapm smoke-test
-
-# Offline tests (no network): possession aggregation, model recovery on
-# synthetic data with known player effects, CLI end-to-end
-pytest
-
-# Scrape & store everything (1996-97 -> current, regular season + playoffs).
-# ~1 request/sec; a full history build takes many hours but is resumable —
-# interrupt freely and re-run, it only fetches what's missing.
-fablerapm build
-
-# Or start smaller:
-fablerapm build --seasons 2022-23:2024-25
-
-# Fit RAPM: one CSV per (season, season type) by default
-fablerapm rapm --seasons 2022-23:2024-25
-
-# 3-season pooled run, regular season + playoffs together:
-fablerapm rapm --seasons 2022-23:2024-25 --pool --combine-types
+pip install -e .
 ```
 
-Staying up to date during a season is just re-running the same two commands
-(cron-friendly): `build` refetches the current season's schedule, scrapes
-only new final games, and appends; `rapm` refits from the stored stints.
+```bash
+fablerapm all
+```
 
-## Outputs
+That downloads about 400 MB, parses 30 seasons, checks them, fits the model
+and builds the web page. Expect 10 to 15 minutes on a laptop, about half of it
+spent on the page. Then:
 
-`data/results/rapm_<seasons>_<types>.csv`:
+```bash
+fablerapm top 2025-26
+```
 
-| column | meaning |
+```bash
+fablerapm top ever --by def
+```
+
+```bash
+fablerapm player steph curry
+```
+
+```bash
+fablerapm matchup "Curry@2016-17, Klay Thompson@2016-17, Durant@2016-17, Iguodala@2016-17, Draymond Green@2016-17"
+```
+
+Open `data/results/explorer/index.html` for the interactive version: the
+player list, career curves, and a switch for each adjustment. Every
+combination of switches is a real refit.
+
+To add the current season's games so far (needs access to `cdn.nba.com`):
+
+```bash
+fablerapm update
+```
+
+`update` follows the NBA's public live feed but has not been run against the
+real server yet, because it was unreachable from where this was built.
+
+## What comes out
+
+`data/results/ratings.csv`, one row per player per season:
+
+| Column | Meaning |
 |---|---|
-| `orapm` | points added per 100 offensive possessions (positive = good) |
-| `drapm` | points prevented per 100 defensive possessions (positive = good) |
-| `rapm`  | `orapm + drapm` |
-| `off_poss` / `def_poss` | exact possession counts on offense / defense |
+| `orapm`, `drapm`, `rapm` | offence, defence, total. Higher is better in all three |
+| `orapm_sd`, `drapm_sd`, `rapm_sd` | the ±. The true value is within it about two times in three |
+| `p_best` | chance he was the league's best that season, among regulars |
+| `box_orapm`, `box_drapm` | the starting guess, before looking at lineups |
+| `plain_orapm`, `plain_drapm`, `plain_rapm` | ordinary single-season RAPM, for comparison |
+| `points_added` | rating times possessions played |
 
-Every CSV gets a `.meta.json` sidecar with the ridge strength, the
-cross-validation table, league-average points/100, game/row/player counts,
-and any accounting notes.
+`data/results/model.json` has the learned settings and box-score weights.
 
 ## How it works
 
-1. **Scrape** (`fablerapm/seasons.py`, `stints.py`): season game logs and
-   per-game play-by-play from stats.nba.com, throttled (~1 req/s with
-   backoff/retry) and cached under `data/raw/` (pbpstats' file format).
-2. **Stints** (`stints.py`, `build.py`): each game is reduced to rows of
-   *(offense lineup, defense lineup, possessions, points)* using pbpstats'
-   exact per-lineup attribution (`OffPoss` / `OpponentPoints`). Stored per
-   season & season type in `data/stints/*.parquet` with a manifest of
-   processed/failed games. Stint totals are reconciled against the final
-   score of every game; mismatches are recorded as warnings in the manifest.
-3. **Model** (`model.py`): weighted ridge regression on stint rows —
-   `y` = offense points per 100, one indicator column per player per side,
-   weight = possessions, unpenalized intercept. Ridge strength is chosen by
-   **game-grouped K-fold CV** (`--lambda cv`, the default) or fixed
-   (`--lambda 2500`).
+1. **Parse** (`events.py`, `parse.py`). Three different raw feeds become one
+   event stream, then a small state machine turns it into possessions, each
+   with ten players and the points scored. Free throws are credited to
+   whoever was on the floor for the foul.
+2. **Starting guess** (`boxprior.py`). Shots, assists, steals, blocks, role
+   and age suggest how good each player is. His neighbouring seasons are
+   blended in, so five games before an injury do not define a year.
+3. **Lineup results** (`model.py`). One Bayesian model covers all 30 seasons.
+   Each player's true level drifts from year to year, and possessions pull it
+   away from the starting guess. How much to trust each source is learned.
+4. **Corrections** (`evaluate.fit_model`). Playing with a lead, opponents'
+   three-point luck, and lineups with too many shot-takers.
 
-### Conventions (explicit, not approximations)
+The model is exact, not simulated. Players only interact within a season and
+seasons only connect through the same player, so 7 million possessions reduce
+to 30 linked blocks of about 1,000 unknowns that solve in seconds.
+`tests/test_model.py` checks the shortcut against the textbook formula.
 
-- A possession belongs to the lineup pbpstats attributes its efficiency
-  event to (free-throw possessions belong to the lineup at the time of the
-  foul). Points belong to the lineup on the floor when they were scored.
-- Points scored by the *defending* team during a possession (technical free
-  throws) count toward that team's offense for the same lineup matchup. In
-  the rare case no matching offensive possession exists, the orphaned points
-  are dropped and counted in `meta.dropped_orphan_points` (a handful of
-  points per season, at most).
-- All possessions are stored; garbage time is *flagged*, and filtering or
-  downweighting is a fit-time choice (`--garbage-weight`), not a data choice.
-- SPM **features** are official full-season aggregates from stats.nba.com,
-  so they always include garbage time and can't be decayed per possession;
-  the weighting knobs apply to the stint regressions (including the SPM's
-  RAPM targets via `spm-train --garbage-weight`). Building garbage-aware
-  box features from our own play-by-play is possible future work.
+## Can you trust it?
 
-### Failed games
+`fablerapm validate` compares the parse with the NBA's official box scores,
+player by player and game by game:
 
-A small number of games (mostly late-90s) have broken play-by-play (e.g.
-undeterminable period starters). They are skipped and recorded in
-`data/stints/*.manifest.json` with the error. Many can be fixed with
-pbpstats override files in `data/raw/overrides/` (see the pbpstats docs),
-then reprocessed with `fablerapm build --retry-failed`.
+| Check | Result over 30 seasons |
+|---|---|
+| Regular-season and playoff games present | all of them |
+| Points, assists, rebounds and so on match | at least 97.8%, usually above 99.8% |
+| Plus-minus matches exactly | about 95% of player-games |
+| Plus-minus within 2 points | at least 99.0%, usually 99.7% |
 
-## Model variants & evaluation
+Most plus-minus gaps come from the free-throw rule above, not from wrong
+lineups. The table leaves out games with technical free throws, which the
+official number counts and this one does not. Separately, parsing 2023-24 from
+two independent feeds gives the same ten players on 99.97% of possessions.
 
-`fit_rapm` accepts a `prior` mapping `player_id -> (orapm_prior,
-drapm_prior)`; coefficients shrink toward the prior instead of zero. Two
-priors are built in:
+`fablerapm evaluate` reruns the comparison with other methods:
 
-- **Two-phase RAPM** (`--prior two-phase`): phase one is a plain RAPM; phase
-  two re-fits shrinking toward it, letting star coefficients escape flat
-  shrinkage (diminishing-returns compression). `--prior-scale` scales the
-  prior. Self-contained — needs only stint data.
-- **SPM prior** (`--prior spm`): a statistical plus-minus built from
-  per-player **box score + player-tracking** features (drives, touches,
-  passing, contested shots, rebounding, speed/distance — tracking exists
-  2013-14+; earlier seasons fall back to box/advanced only).
-- **Last-season prior** (`--prior last-season --prior-scale 0.7`): the
-  previous season's RAPM, scaled, as the shrinkage target.
-- **Nonlinear two-phase** (`--interactions`): linear two-phase plus a
-  *basis* of convex talent-concentration regressors per side (top-2
-  product, all-pairs sum, squared total — `model.INTERACTION_FEATURES`),
-  fit jointly with player coefficients anchored to the decompressed
-  estimates and coefficients sign-constrained (NNLS) to the
-  diminishing-returns hypothesis. Concavity is the only baked-in
-  assumption; *which* shapes of talent saturate, and how strongly on
-  offense vs defense, is learned from data (`gamma_off`/`gamma_def` in
-  the meta). When lineups stacking creators produce less than the sum of
-  their parts (the LeBron-next-to-Wade effect), the penalty flows to the
-  concentration terms instead of the stars; with no concavity in the
-  data, gammas land at zero and the fit reduces to linear two-phase. See
-  `fit_interaction_rapm`'s docstring for why each piece is load-bearing;
-  in controlled synthetic tests the detector is conservative (shrinkage
-  bias competes with the signal), so treat nonzero gammas on real data
-  as the finding, and arbitrate with `evaluate --interactions`.
+| Method | Unseen games | A whole future season |
+|---|---|---|
+| **Full model** | **142** | **153** |
+| Full model without box scores | not rerun | 141 |
+| Box score only | 113 | - |
+| RAPM leaning on last season | 108 | - |
+| Plain RAPM | 100 | 100 (121 using three seasons) |
+| Original two-phase RAPM | 87 | - |
 
-Weighting knobs (all recorded in the output meta):
+Plain RAPM is set to 100 in each column. It gets the home-court and score
+corrections here too, so this is a fair fight.
 
-- `--decay 0.75`: in pooled multi-season fits, a stint's weight is
-  multiplied by `decay ** years_before_most_recent_season`.
-- `--playoff-weight` (default **1.5**): upweights playoff/play-in stints
-  when types are pooled with `--combine-types` (no effect on single-type
-  fits, where it would only distort the effective lambda).
-- `--garbage-weight`: 1.0 keeps garbage time (default), 0 drops it, between
-  downweights. Garbage time = Q4/OT possession starting with margin >= 25
-  (any time), 18 (last 6 min), or 12 (last 3 min) — flagged per stint at
-  parse time (`stints.GARBAGE_TIERS`), so changing the *rule* requires a
-  re-parse (delete `data/stints/`, re-run `build`; offline from the raw
-  cache), while changing the *weight* is instant.
+## Limits
+
+- It measures impact in the role a player had, not talent in a vacuum.
+- Teammates who always play together are hard to tell apart. Look at the ±.
+- Defence is less certain than offence, because box scores barely see it.
+- The seven or so play-in games each year are missing from the source.
+
+## Data
+
+Play-by-play comes from [shufinskiy/nba_data](https://github.com/shufinskiy/nba_data),
+birth dates and official box scores from
+[sportsdataverse](https://github.com/sportsdataverse/sportsdataverse-data), and
+player names from [nba_api](https://github.com/swar/nba_api). Everything is
+stored under `data/`, which git ignores; set `FABLERAPM_DATA_DIR` or pass
+`--data-dir` to move it.
+
+## Tests
 
 ```bash
-# 1. scrape features (8 requests/season: 2 box + 6 tracking)
-fablerapm features --seasons 2015-16:2024-25
-
-# 2. train the SPM (ridge: features -> per-season RAPM, minutes-weighted CV)
-fablerapm spm-train --seasons 2015-16:2023-24 --season-types regular
-
-# 3. use it as the RAPM prior
-fablerapm rapm --seasons 2024-25 --prior spm
-
-# compare variants and tune weights on held-out games (possession-weighted
-# MSE; priors are computed from training games only)
-fablerapm evaluate --seasons 2022-23:2024-25 --two-phase-scales 0.5 1.0 --spm
-fablerapm evaluate --seasons 2022-23:2024-25 \
-    --decays 1.0 0.9 0.75 --garbage-weights 1.0 0.5 0.0 --holdout-no-garbage
+pip install -e ".[dev]" && pytest
 ```
 
-`fablerapm evaluate` splits by game (default 20% holdout), fits each variant
-on the train side, and reports holdout MSE against an intercept-only
-baseline, sorted best-first over the full grid of decay/garbage/playoff
-weights — the harness for learning every free parameter from data instead
-of guessing it. After building a season, run `fablerapm validate`: it
-cross-checks stint totals against the official game-log scores (an
-independent source), coverage against the schedule, and league points/100
-plausibility — all offline.
-
-## The full model, in three steps
-
-`fablerapm rapm --interactions` implements:
-
-1. **Base + prior-informed RAPM**: plain linear RAPM, then a second linear
-   fit shrinking toward the first (decompresses stars that flat shrinkage
-   compresses). With `--prior spm|last-season`, that prior anchors instead.
-2. **Learn interaction terms**: sign-constrained least squares of the
-   anchored fit's residuals on the talent-concentration basis (per side).
-3. **Second-phase RAPM with 1+2 as input**: player coefficients re-fit
-   against the interaction-adjusted target, shrinking toward step 1.
-
-Steps 2–3 alternate to convergence. Every knob is a flag; `evaluate` is the
-referee for all of them.
-
-## Zero-decisions quickstart
-
-If you don't want to choose anything yourself, run exactly this (each step
-is resumable; interrupt freely):
-
-```bash
-pip install -e ".[dev]"
-pytest                                   # offline checks
-fablerapm smoke-test                     # ~8 live API requests
-fablerapm build --seasons recent-3       # scrape 3 most recent seasons
-fablerapm validate --seasons recent-3    # verify vs official scores
-fablerapm tune                           # learn all tunable params (defaults to recent-3)
-fablerapm rapm --seasons recent-3 --tuned
-```
-
-Then extend backwards at your leisure: `fablerapm build` (full 1996-97 ->
-present, hours, resumable) followed by `validate` and
-`fablerapm rapm --tuned` for per-season history. `--seasons recent-N` and
-`all` work everywhere.
-
-## Suggested experiments (in order)
-
-```bash
-pip install -e ".[dev]" && pytest        # 39 offline tests, no network
-fablerapm smoke-test                     # ~8 live API requests, end-to-end
-```
-
-**1. First real data.** Build a recent season, verify it, look at it:
-
-```bash
-fablerapm build --seasons 2023-24            # ~1300 games, ~25 min
-fablerapm validate --seasons 2023-24         # scores vs official game logs
-fablerapm rapm --seasons 2023-24 --min-poss 2000
-```
-
-Sanity check: the top of the regular-season CSV should be recognizable
-MVP-tier names, league avg ~115 pts/100 in `meta.json`, CV lambda usually
-in the 1000s for a single season.
-
-**2. Tune the free parameters on held-out games** (expect small gaps —
-stint outcomes are noisy; re-run with a few `--seed`s before believing a
-winner):
-
-```bash
-fablerapm build --seasons 2021-22:2023-24
-fablerapm evaluate --seasons 2021-22:2023-24 \
-    --decays 1.0 0.9 0.75 --garbage-weights 1.0 0.5 0.0 --holdout-no-garbage
-```
-
-**3. Priors.** Compare stabilizers on a single noisy season:
-
-```bash
-fablerapm evaluate --seasons 2023-24 --two-phase-scales 0.5 1.0 \
-    --last-season-scales 0.5 0.7          # needs 2022-23 built
-fablerapm features --seasons 2015-16:2023-24     # box + tracking, 8 req/season
-fablerapm spm-train --seasons 2015-16:2022-23 --season-types regular
-fablerapm evaluate --seasons 2023-24 --spm
-fablerapm rapm --seasons 2023-24 --prior spm     # writes *_spm.csv
-```
-
-**4. The LeBron/KG experiment** (diminishing returns on stacked stars).
-Build 2003-04 through 2013-14, then compare pooled fits:
-
-```bash
-fablerapm build --seasons 2003-04:2013-14        # long build, resumable
-fablerapm rapm --seasons 2003-04:2013-14 --pool --combine-types --decay 0.9
-fablerapm rapm --seasons 2003-04:2013-14 --pool --combine-types --decay 0.9 \
-    --interactions
-```
-
-Look at: (a) LeBron vs KG ordering in the two CSVs, (b) LeBron's Miami-era
-single seasons (2010-11:2013-14) with and without `--interactions`,
-(c) `gamma_off` in the meta — nonzero values mean the data shows concave
-offensive production (per 1 SD of each concentration feature, per 100).
-Then let holdout arbitrate: `evaluate --seasons ... --interactions`.
-
-**5. Curvature signs.** The defaults constrain to diminishing returns
-because the unconstrained estimator is biased toward fake convexity by
-ridge shrinkage (demonstrated in `tests/test_interactions.py`) and the
-collinear basis makes free-signed fits unstable. To learn signs from data
-anyway — most defensible on defense, where weakest-link synergy is
-plausible:
-
-```bash
-fablerapm rapm --seasons ... --interactions --defense-curvature free
-fablerapm rapm --seasons ... --interactions --offense-curvature free  # skeptically
-```
-
-Believe a free-signed gamma only if it replicates across seasons and wins
-in `evaluate`. The principled upgrade (future work): null calibration —
-simulate additive data from the fitted linear model, re-fit the free
-interaction, and require the real gamma to fall outside that null band.
-
-**5b. Or learn everything at once.** `tune` runs greedy coordinate descent
-over all tunable parameters (garbage weight, decay, playoff weight, prior
-kind + scale, interactions + defense curvature; lambda by CV), scored on
-held-out games averaged over several seeds, and saves the winner:
-
-```bash
-fablerapm tune --seasons 2022-23:2024-25 --seeds 3
-fablerapm rapm --seasons 2022-23:2024-25 --pool --tuned
-```
-
-The full search history is in `data/results/tuned_config.json`. Caveats:
-holdout gaps between reasonable settings are small, so prefer more
-`--seeds` over more `--passes`; and parameters whose grid doesn't apply
-(decay on one season, playoff weight on one type, last-season prior
-without the previous season built) are skipped automatically. What tune
-does NOT search: parse-time definitions (garbage tiers, possession
-attribution), the interaction feature basis, and the offensive sign
-constraint — those are structural (see TODO below).
-
-**6. Full history**, once happy with settings:
-
-```bash
-fablerapm build                    # 1996-97 -> present, many hours, resumable
-fablerapm validate
-fablerapm rapm                     # per-season, both season types
-```
-
-## TODOs (in rough priority order)
-
-The goal state is that *no* configuration is a human decision. What still
-stands between here and there:
-
-1. **Null calibration for curvature signs** (biggest one — detailed below).
-2. **Learn the garbage-time rule from data**: the margin/time tiers are
-   parse-time constants baked into a boolean. Store the possession's
-   start margin and seconds remaining on each stint row instead, and let
-   `tune` learn a smooth downweighting function of (margin, time) — turns
-   a data definition into a fit-time parameter. Requires a schema change +
-   re-parse (offline, from the raw cache).
-3. **Own box-score/tracking aggregation from play-by-play**: SPM features
-   currently come from official full-season aggregates, so they include
-   garbage time and can't be decayed or filtered consistently with the
-   stint weights. pbpstats emits per-event stats with the same lineup
-   attribution we already use; aggregating them ourselves makes features
-   consistent with every weighting knob and extends "tracking-adjacent"
-   features to all seasons.
-4. **Nested holdout for tune**: tune selects on the same holdout games it
-   reports; add an outer untouched test split so the reported MSE of the
-   winning config is unbiased (currently fine for *ranking* configs,
-   optimistic as an *estimate*).
-5. **Richer interaction basis**: splines/kernels over lineup talent
-   composition instead of three hand-picked convex shapes; the basis is a
-   one-line list (`model.INTERACTION_FEATURES`), and tune/evaluate already
-   referee additions. Position/role-aware concentration (creator vs big)
-   once SPM features exist per player.
-6. **Luck adjustment** as an evaluate-able variant: replace realized 3P%
-   / opponent FT% with expected values at parse time (schema addition),
-   then let tune decide if it helps.
-7. **Parallel re-parse** (`build --workers N`): pure-Python possession
-   parsing dominates cache re-parses of 40k games.
-8. **Aging curve in the last-season prior**: scale by a learned age curve
-   rather than one global `prior_scale`.
-
-## TODO: null calibration for curvature signs
-
-The one free parameter still not honestly learnable from data is the
-*direction* of the interaction (diminishing returns vs synergy). The naive
-free-signed fit is biased: ridge shrinkage under-predicts talented
-lineups, so any talent-derived feature picks up fake positive curvature
-(demonstrated in `tests/test_interactions.py` — a controlled world with
-truly negative curvature yields a confidently positive unconstrained
-estimate), and a dense feature also substitutes penalty-cheaply for many
-shrunk player coefficients. The sign constraints (`--offense-curvature` /
-`--defense-curvature`, default `diminishing`) are the current defense.
-
-The principled fix — **null calibration** — is not yet implemented:
-
-1. Fit the linear model; simulate synthetic seasons from it (additive
-   truth, so real curvature = 0 by construction, matching real possession
-   counts and lineups; Poisson or resampled stint outcomes).
-2. Re-fit the free-signed interaction on each simulation → the null
-   distribution of each gamma under "no curvature + this estimator's
-   biases".
-3. On real data, report a free-signed gamma as a finding only where it
-   falls outside the null band (and subtract the null mean as a bias
-   correction).
-
-This would make even the sign a data-driven conclusion, and would slot in
-as a `fablerapm calibrate-curvature` command reusing `fit_interaction_rapm`
-with `offense_curvature="free", defense_curvature="free"` on simulated
-stints. Until then, treat free-signed gammas as suggestive only if they
-replicate across seasons and win in `evaluate`.
-
-## Data layout
-
-```
-data/
-  raw/          # cached API responses (pbpstats format): pbp/, schedule/, overrides/
-  stints/       # per season+type: stint parquet + processed/failed manifest
-  results/      # rapm_*.csv + rapm_*.meta.json
-  smoke/        # isolated data dir used by `fablerapm smoke-test`
-```
-
-`FABLERAPM_DATA_DIR` or `--data-dir` overrides the location. Deleting
-`data/stints` and re-running `build` re-parses from the raw cache with no
-network; deleting `data/raw` re-scrapes from the API.
+They run offline in under 30 seconds: hand-written plays for each possession
+rule, real games from all three feeds, the solver against brute force, and a
+made-up league pushed through the whole pipeline.
