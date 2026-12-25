@@ -1,170 +1,179 @@
-"""Build and maintain the on-disk stint dataset, one file per season/type.
+"""Raw feeds -> parsed tables, one directory per season, in parallel.
 
-Everything is incremental and resumable: raw API responses are cached by
-pbpstats under ``data/raw`` (delete nothing to \"regenerate fresh\" without
-re-scraping; delete ``data/raw`` to truly re-scrape), and each
-season/season-type gets a parquet of stint rows plus a manifest recording
-processed and failed games. Re-running only touches games not yet processed,
-so a nightly ``fablerapm build`` keeps the dataset up to date during a season.
+``data/parsed/<season>/`` holds four parquet files:
+
+    poss    one row per possession: ten players, points, shot counts, margin
+    shots   one row per shot / free throw, linked to its possession
+    box     per player per game totals derived from the same events
+    games   one row per game: teams, score, which feed, and the audit trail
 """
 
-import json
+from __future__ import annotations
+
 import logging
-import time
+import os
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
-from .config import manifest_path, stints_path
-from .seasons import season_game_ids
-from .stints import STINT_COLUMNS, game_stint_rows
+from .events import parse_cdn, parse_v2, parse_v3, v3_roster
+from .parse import BOX_COLUMNS, POSS_COLUMNS, SHOT_COLUMNS, parse_game
+from .sources import player_list, season_feeds
 
 logger = logging.getLogger(__name__)
 
-FLUSH_EVERY = 25
+TABLES = ("poss", "shots", "box", "games")
+PHASES = {"002": "regular", "004": "playoffs", "005": "playin", "006": "regular"}
 
 
-def _load_manifest(path: Path) -> dict:
-    if path.exists():
-        return json.loads(path.read_text())
-    return {"processed": {}, "failed": {}}
+def season_dir(data_dir: Path, season: str) -> Path:
+    return data_dir / "parsed" / season
 
 
-def _save_manifest(path: Path, manifest: dict):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(manifest, indent=1, sort_keys=True))
-    tmp.replace(path)
+def is_built(data_dir: Path, season: str) -> bool:
+    return all((season_dir(data_dir, season) / f"{t}.parquet").exists() for t in TABLES)
 
 
-def _load_stints(path: Path, manifest: dict) -> pd.DataFrame:
-    """Load stored stints, reconciled against the manifest.
-
-    The parquet is written before the manifest, so after a hard crash the
-    parquet may contain games the manifest doesn't record as processed.
-    Dropping those rows here makes re-processing them safe (no duplicates).
-    """
-    if not path.exists():
-        return pd.DataFrame(columns=STINT_COLUMNS)
-    stints = pd.read_parquet(path)
-    known = stints["game_id"].isin(manifest["processed"])
-    if not known.all():
-        logger.warning(
-            "Dropping %d stint rows from %d game(s) not in the manifest "
-            "(likely an interrupted run); they will be re-processed",
-            int((~known).sum()), stints.loc[~known, "game_id"].nunique(),
-        )
-        stints = stints.loc[known].reset_index(drop=True)
-    return stints
+def _iter_games(feed: str, df: pd.DataFrame, names: dict[int, str]):
+    gid_col = df.columns[0]
+    df = df[df[gid_col].notna()]
+    if feed == "v3":
+        roster = v3_roster(
+            df[["personId", "teamId", "playerName", "playerNameI"]]
+            .itertuples(index=False, name=None), names)
+        fn = lambda gid, rows: parse_v3(gid, rows, roster)
+    else:
+        fn = parse_cdn if feed == "cdn" else parse_v2
+    for gid, rows in df.groupby(gid_col, sort=True):
+        gid = str(int(gid)).zfill(10)
+        yield gid, (lambda gid=gid, rows=rows: fn(gid, rows.itertuples(index=False, name=None)))
 
 
-def build_season(
-    data_dir: Path,
-    season: str,
-    season_type: str,
-    game_limit: int | None = None,
-    refresh_schedule: bool = False,
-    retry_failed: bool = False,
-) -> dict:
-    """Scrape/parse all missing games for one season & season type.
-
-    Returns a summary dict. ``game_limit`` caps how many games end up in the
-    dataset (used by the smoke test to keep API usage tiny).
-    """
-    spath = stints_path(data_dir, season, season_type)
-    mpath = manifest_path(data_dir, season, season_type)
-    manifest = _load_manifest(mpath)
-    if retry_failed:
-        manifest["failed"] = {}
-
-    game_ids = season_game_ids(data_dir, season, season_type, refresh=refresh_schedule)
-    if game_limit is not None:
-        game_ids = game_ids[:game_limit]
-
-    todo = [
-        g for g in game_ids
-        if g not in manifest["processed"] and g not in manifest["failed"]
-    ]
-    logger.info(
-        "%s %s: %d games total, %d already processed, %d failed previously, %d to do",
-        season, season_type, len(game_ids),
-        len(manifest["processed"]), len(manifest["failed"]), len(todo),
-    )
-
-    stints = _load_stints(spath, manifest)
-    new_rows: list[dict] = []
-    started = time.monotonic()
-
-    def flush():
-        nonlocal stints, new_rows
-        if new_rows:
-            stints = pd.concat(
-                [stints, pd.DataFrame(new_rows, columns=STINT_COLUMNS)],
-                ignore_index=True,
-            )
-            new_rows = []
-            spath.parent.mkdir(parents=True, exist_ok=True)
-            tmp = spath.with_suffix(".tmp")
-            stints.to_parquet(tmp, index=False)
-            tmp.replace(spath)
-        _save_manifest(mpath, manifest)
-
-    for i, game_id in enumerate(todo, 1):
-        try:
-            rows, warnings = game_stint_rows(data_dir, game_id)
-        except KeyboardInterrupt:
-            flush()
-            raise
-        except Exception as exc:
-            logger.warning("%s: failed (%s: %s)", game_id, type(exc).__name__, exc)
-            manifest["failed"][game_id] = f"{type(exc).__name__}: {exc}"
+def build_season(data_dir: Path, season: str) -> dict:
+    feeds = season_feeds(data_dir, season)
+    if not feeds:
+        raise FileNotFoundError(
+            f"No raw play-by-play for {season}. Run `fablerapm download --seasons {season}`.")
+    full_names = player_list(data_dir)
+    poss, shots, box, games, names = [], [], [], [], {}
+    done, failed = set(), {}
+    for feed in ("cdn", "v2", "v3"):
+        if feed not in feeds:
             continue
-        for warning in warnings:
-            logger.warning("%s: %s", game_id, warning)
-        manifest["processed"][game_id] = {
-            "rows": len(rows),
-            "poss": int(sum(r["poss"] for r in rows)),
-            "points": int(sum(r["points"] for r in rows)),
-            "warnings": warnings,
-        }
-        new_rows.extend(rows)
-        if i % FLUSH_EVERY == 0:
-            flush()
-            rate = i / (time.monotonic() - started)
-            logger.info(
-                "%s %s: %d/%d games (%.0f games/min)",
-                season, season_type, i, len(todo), rate * 60,
-            )
-    flush()
+        for gid, load in _iter_games(feed, feeds[feed], full_names):
+            if gid in done or gid[:3] not in PHASES:
+                continue
+            try:
+                g = load()
+                p = parse_game(g)
+                if p.audit["poss"] < 100:
+                    raise ValueError(f"only {p.audit['poss']} possessions")
+            except Exception as exc:  # recorded, and retried on the next feed
+                failed[gid] = f"{feed}: {type(exc).__name__}: {exc}"
+                continue
+            done.add(gid)
+            failed.pop(gid, None)
+            poss += p.poss
+            shots += p.shots
+            box += p.box
+            names.update({k: v for k, v in g.names.items() if k not in names})
+            a = p.audit
+            games.append({
+                "game_id": gid, "season": season, "phase": PHASES[gid[:3]], "feed": feed,
+                "home": g.home, "away": g.away,
+                "home_pts": a["score"][str(g.home)], "away_pts": a["score"][str(g.away)],
+                "score_diff": a.get("score_diff", -1),
+                **{k: a.get(k, 0) for k in (
+                    "poss", "tech_pts", "starter_guesses", "sub_repairs", "ghost_events",
+                    "forced_switches", "bad_lineups", "lost_points", "unattributed")},
+            })
 
+    tables = {
+        "poss": _shrink(pd.DataFrame(poss, columns=POSS_COLUMNS)),
+        "shots": _shrink(pd.DataFrame(shots, columns=SHOT_COLUMNS)),
+        "box": _shrink(pd.DataFrame(box, columns=BOX_COLUMNS)),
+        "games": pd.DataFrame(games),
+    }
+    names.update({p: full_names[p] for p in names if p in full_names})
+    out = season_dir(data_dir, season)
+    out.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame(sorted(names.items()), columns=["player_id", "name"]).to_csv(
+        out / "players.csv", index=False)
+    pd.DataFrame(sorted(failed.items()), columns=["game_id", "error"]).to_csv(
+        out / "failed.csv", index=False)
+    for name, df in tables.items():
+        tmp = out / f"{name}.parquet.part"
+        df.to_parquet(tmp, index=False, compression="zstd")
+        tmp.replace(out / f"{name}.parquet")
+    gm = tables["games"]
     return {
-        "season": season,
-        "season_type": season_type,
-        "games": len(game_ids),
-        "processed": len(manifest["processed"]),
-        "failed": len(manifest["failed"]),
-        "new": len(todo),
-        "stint_rows": len(stints),
+        "season": season, "games": len(gm), "failed": len(failed),
+        "playoff_games": int((gm["phase"] == "playoffs").sum()),
+        "poss": len(tables["poss"]),
+        "score_mismatch": int((gm["score_diff"] > 0).sum()),
+        "starter_guesses": int(gm["starter_guesses"].sum()),
+        "ghost_events": int(gm["ghost_events"].sum()),
+        "bad_lineups": int(gm["bad_lineups"].sum()),
     }
 
 
-def build_many(
-    data_dir: Path,
-    seasons: list[str],
-    season_types: list[str],
-    game_limit: int | None = None,
-    refresh_schedule: bool = False,
-    retry_failed: bool = False,
-) -> list[dict]:
-    summaries = []
-    for season in seasons:
-        for season_type in season_types:
-            summaries.append(
-                build_season(
-                    data_dir, season, season_type,
-                    game_limit=game_limit,
-                    refresh_schedule=refresh_schedule,
-                    retry_failed=retry_failed,
-                )
-            )
-    return summaries
+def _shrink(df: pd.DataFrame) -> pd.DataFrame:
+    for c in df.columns:
+        if c == "game_id":
+            df[c] = df[c].astype("category")
+        elif c in ("start_sec", "end_sec"):
+            df[c] = df[c].astype("float32")
+        elif df[c].dtype == np.int64:
+            df[c] = pd.to_numeric(df[c], downcast="integer")
+    return df
+
+
+def build(data_dir: Path, seasons: list[str], workers: int | None = None,
+          force: bool = False) -> list[dict]:
+    todo = [s for s in seasons if force or not is_built(data_dir, s)]
+    if not todo:
+        return []
+    workers = workers or min(os.cpu_count() or 1, len(todo))
+    if workers == 1:
+        return [_logged(build_season(data_dir, s)) for s in todo]
+    with ProcessPoolExecutor(workers) as ex:
+        return [_logged(r) for r in ex.map(build_season, [data_dir] * len(todo), todo)]
+
+
+def _logged(r: dict) -> dict:
+    logger.info("%(season)s: %(games)d games (%(playoff_games)d playoff), %(poss)d possessions, "
+                "%(failed)d failed, %(score_mismatch)d score mismatches", r)
+    return r
+
+
+def load(data_dir: Path, seasons: list[str], table: str,
+         columns: list[str] | None = None) -> pd.DataFrame:
+    """Concatenate one table over seasons, adding ``season`` and ``phase``."""
+    frames = []
+    for s in seasons:
+        path = season_dir(data_dir, s) / f"{table}.parquet"
+        if not path.exists():
+            raise FileNotFoundError(
+                f"{s} is not built. Run `fablerapm build --seasons {s}`.")
+        df = pd.read_parquet(path, columns=columns)
+        if "game_id" in df and table != "games":
+            df["game_id"] = df["game_id"].astype(str)
+        df["season"] = s
+        frames.append(df)
+    return pd.concat(frames, ignore_index=True)
+
+
+def load_names(data_dir: Path, seasons: list[str]) -> dict[int, str]:
+    names: dict[int, str] = {}
+    for s in seasons:
+        path = season_dir(data_dir, s) / "players.csv"
+        if path.exists():
+            df = pd.read_csv(path)
+            for p, n in zip(df["player_id"], df["name"]):
+                # prefer full names over the live feed's "J. Smith"
+                if int(p) not in names or ". " in names[int(p)][:4]:
+                    names[int(p)] = str(n)
+    full = player_list(data_dir)
+    return {p: full.get(p, n) for p, n in names.items()}
