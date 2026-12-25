@@ -16,7 +16,8 @@ from scipy import sparse
 
 from .build import load
 
-FIXED = ["intercept", "home", "playoffs", "margin", "margin_late"]
+FIXED = ["intercept", "home", "playoffs", "margin", "margin_late", "home_playoffs",
+         "margin_playoffs"]
 N_FOLDS = 5
 
 
@@ -87,12 +88,14 @@ def fixed_effects(home_off, playoffs, margin, period, start_sec) -> np.ndarray:
 
     ``margin``: teams ease off when ahead and press when behind, so without
     this good players are punished for their own leads. The late term lets
-    the effect differ in the fourth quarter, where garbage time lives.
+    the effect differ in the fourth quarter, where garbage time lives. Teams
+    ease off less in the playoffs (1.6 points per 100 for a ten-point lead,
+    against 2.5) and home court is worth more, so both get playoff terms.
     """
     m = np.clip(margin, -30, 30) / 10.0
     late = (period >= 4).astype(float)
-    return np.column_stack([
-        np.ones(len(m)), np.where(home_off, 0.5, -0.5), playoffs.astype(float), m, m * late])
+    home, po = np.where(home_off, 0.5, -0.5), playoffs.astype(float)
+    return np.column_stack([np.ones(len(m)), home, po, m, m * late, home * po, m * po])
 
 
 def game_folds(game_ids: np.ndarray, k: int = N_FOLDS, seed: int = 0) -> np.ndarray:

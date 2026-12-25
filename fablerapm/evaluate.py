@@ -165,7 +165,7 @@ def playoff_lift(s: Season, off: np.ndarray, deff: np.ndarray) -> np.ndarray:
 def _without_margin(m: Moments) -> Moments:
     """Moments of the same data with the margin columns blanked out."""
     A, b = m.A.copy(), m.b.copy()
-    for name in ("margin", "margin_late"):
+    for name in ("margin", "margin_late", "margin_playoffs"):
         i = FIXED.index(name) - len(FIXED)
         A[i, :] = A[:, i] = b[i] = 0.0
     return Moments(A, b, m.yy, m.n)
