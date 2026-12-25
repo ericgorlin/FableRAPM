@@ -1,125 +1,72 @@
-"""Cross-check stored stint data against independent ground truth.
+"""Check the parse against the NBA's own box scores.
 
-Per-game reconciliation at build time catches internal inconsistencies; this
-checks against a *separate* source — the cached league game log, which
-carries official final scores per team — so systematic attribution bugs
-can't hide. Zero network: everything comes from data/ on disk.
-
-Checks per (season, season type):
-  1. Coverage: every final game in the schedule is processed or has a
-     recorded failure.
-  2. Exactness: for every processed game, each team's points summed from
-     stint rows equal the official game-log score.
-  3. Plausibility: league points per 100 possessions within a sane band.
+Our numbers come from play-by-play; the league publishes a separate official
+box score for every game. If the wrong five players were ever on the floor in
+our reconstruction, plus-minus would not match, and there is one plus-minus
+per player per game to get wrong.
 """
 
-import json
-import logging
+from __future__ import annotations
+
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
-from .build import _load_manifest
-from .config import manifest_path, raw_dir, stints_path
+from .build import load
+from .sources import official_box
 
-logger = logging.getLogger(__name__)
-
-PTS_PER_100_BAND = (85.0, 130.0)  # league averages span ~92 (98-99) to ~117
-
-
-def _schedule_team_points(
-    data_dir: Path, season: str, season_type: str
-) -> dict[tuple[str, int], int] | None:
-    """(game_id, team_id) -> official final points, from the cached game log."""
-    name = (
-        f"stats_leaguegamelog_nba_{season.replace('-', '_')}_"
-        f"{season_type.replace(' ', '_')}.json"
-    )
-    path = raw_dir(data_dir) / "schedule" / name
-    if not path.exists():
-        return None
-    rs = json.loads(path.read_text())["resultSets"][0]
-    headers = rs["headers"]
-    g, t, p = headers.index("GAME_ID"), headers.index("TEAM_ID"), headers.index("PTS")
-    return {(row[g], row[t]): row[p] for row in rs["rowSet"]}
+_STATS = {"points": "pts", "assists": "ast", "steals": "stl", "blocks": "blk",
+          "turnovers": "tov", "rebounds_offensive": "oreb", "rebounds_defensive": "dreb",
+          "fouls_personal": "pf"}
 
 
-def validate_season(data_dir: Path, season: str, season_type: str) -> dict:
-    report = {"season": season, "season_type": season_type, "problems": []}
+def validate_season(data_dir: Path, season: str) -> dict:
+    games = load(data_dir, [season], "games")
+    out = {"season": season, "games": len(games),
+           "score_ok": float((games["score_diff"] <= 0).mean() * 100),
+           "starters_guessed": int(games["starter_guesses"].sum()),
+           "ghosts": int(games["ghost_events"].sum())}
+    off = official_box(data_dir, season)
+    if off is None:
+        return out
+    off = off.rename(columns={"person_id": "player_id"})
+    off["game_id"] = off["game_id"].astype(str).str.zfill(10)
+    off = off[off["minutes"].fillna("").astype(str).str.len() > 0]
+    ours, theirs = set(games["game_id"]), set(off["game_id"])
+    out["games_missing"] = len(theirs - ours)
 
-    spath = stints_path(data_dir, season, season_type)
-    if not spath.exists():
-        report["problems"].append(f"no stint data at {spath}")
-        return report
-    stints = pd.read_parquet(spath)
-    manifest = _load_manifest(manifest_path(data_dir, season, season_type))
-    processed = set(manifest["processed"])
-    failed = set(manifest["failed"])
-    report["games_processed"] = len(processed)
-    report["games_failed"] = len(failed)
-    report["build_warnings"] = sum(
-        1 for g in manifest["processed"].values() if g.get("warnings")
-    )
-
-    official = _schedule_team_points(data_dir, season, season_type)
-    if official is None:
-        report["problems"].append("no cached schedule; coverage/score checks skipped")
-    else:
-        schedule_games = {g for g, _ in official}
-        missing = schedule_games - processed - failed
-        report["games_in_schedule"] = len(schedule_games)
-        report["games_missing"] = sorted(missing)
-        if missing:
-            report["problems"].append(
-                f"{len(missing)} final games neither processed nor failed "
-                "(re-run `fablerapm build`)"
-            )
-
-        # stint rows must reproduce every official team score exactly
-        team_pts = (
-            stints.groupby(["game_id", "off_team_id"])["points"].sum().to_dict()
-        )
-        mismatches = []
-        for (game_id, team_id), pts in official.items():
-            if game_id not in processed:
-                continue
-            got = int(team_pts.get((game_id, team_id), 0))
-            if got != pts:
-                mismatches.append(
-                    {"game_id": game_id, "team_id": team_id,
-                     "stints": got, "official": pts}
-                )
-        report["score_checked"] = len(processed & schedule_games)
-        report["score_mismatches"] = mismatches
-        if mismatches:
-            report["problems"].append(
-                f"{len(mismatches)} team-game scores disagree with the game log"
-            )
-
-    total_poss = int(stints["poss"].sum())
-    total_pts = int(stints["points"].sum())
-    if total_poss:
-        per100 = 100.0 * total_pts / total_poss
-        report["pts_per_100"] = round(per100, 2)
-        lo, hi = PTS_PER_100_BAND
-        # only meaningful with a real sample (a quarter season or so)
-        if total_poss >= 20000 and not lo <= per100 <= hi:
-            report["problems"].append(
-                f"league {per100:.1f} pts/100 outside plausible band [{lo}, {hi}]"
-            )
-    return report
+    poss = load(data_dir, [season], "poss")
+    pts = poss["pts"].to_numpy()
+    pm = pd.concat([
+        pd.DataFrame({"game_id": poss["game_id"], "player_id": poss[f"{side}{i}"],
+                      "pm": sign * pts})
+        for side, sign in (("o", 1), ("d", -1)) for i in range(1, 6)
+    ]).groupby(["game_id", "player_id"])["pm"].sum().reset_index()
+    m = (off[off["game_id"].isin(ours)]
+         .merge(load(data_dir, [season], "box"), on=["game_id", "player_id"])
+         .merge(pm, on=["game_id", "player_id"], how="left"))
+    for a, b in _STATS.items():
+        out[b] = float((m[a] == m[b]).mean() * 100)
+    # technical free throws count in the official plus-minus but belong to no
+    # possession, so compare games without any
+    clean = set(games.loc[games["tech_pts"] == 0, "game_id"])
+    m = m[m["game_id"].isin(clean)]
+    gap = (m["plus_minus_points"] - m["pm"].fillna(0)).abs()
+    out["pm_exact"] = float((gap == 0).mean() * 100)
+    out["pm_within_2"] = float((gap <= 2).mean() * 100)
+    return out
 
 
-def validate_many(
-    data_dir: Path, seasons: list[str], season_types: list[str]
-) -> tuple[list[dict], bool]:
-    """Validate each scope; returns (reports, all_ok)."""
-    reports = []
-    ok = True
-    for season in seasons:
-        for season_type in season_types:
-            report = validate_season(data_dir, season, season_type)
-            reports.append(report)
-            if report["problems"]:
-                ok = False
-    return reports, ok
+def validate(data_dir: Path, seasons: list[str]) -> tuple[pd.DataFrame, list[str]]:
+    """Per-season report and a list of problems (empty when all is well)."""
+    table = pd.DataFrame([validate_season(data_dir, s) for s in seasons])
+    problems = []
+    for r in table.to_dict("records"):
+        if r["score_ok"] < 97:
+            problems.append(f"{r['season']}: only {r['score_ok']:.1f}% of final scores match")
+        if np.isfinite(r.get("pm_within_2", np.nan)) and r["pm_within_2"] < 98:
+            problems.append(f"{r['season']}: only {r['pm_within_2']:.1f}% of plus-minus within 2")
+        if np.isfinite(r.get("pts", np.nan)) and r["pts"] < 99:
+            problems.append(f"{r['season']}: only {r['pts']:.1f}% of player points match")
+    return table, problems

@@ -1,0 +1,152 @@
+"""A made-up league, written as raw play-by-play, through the real CLI."""
+
+import io
+import json
+import tarfile
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from fablerapm import cli, sources, validate
+from fablerapm.build import load
+from fablerapm.config import parse_seasons, season_end_year
+from fablerapm.events import CDN_COLUMNS
+
+TEAMS = [1610612737, 1610612738, 1610612739, 1610612740]
+SEASONS = ["2022-23", "2023-24"]
+
+
+def skills(rng):
+    """player id -> (offence, defence) in points per possession."""
+    return {t * 0 + 1000 * (i + 1) + j: rng.normal(0, 0.09, 2)
+            for i, t in enumerate(TEAMS) for j in range(9)}
+
+
+def play_game(rng, gid, home, away, skill):
+    ids = {t: [1000 * (TEAMS.index(t) + 1) + j for j in range(9)] for t in (home, away)}
+    rows, order = [], [0]
+    score = {home: 0, away: 0}
+
+    def add(period, sec, typ, sub="", pid=0, team=0, result="", descr="", name=""):
+        order[0] += 10
+        rows.append([int(gid), order[0], f"PT{int(sec // 60):02d}M{sec % 60:05.2f}S", period, typ,
+                     sub, descr, pid, team, score[home], score[away], result, 10, 0, 0, 0, 0,
+                     name or f"P. {pid}", ""])
+
+    floor = {t: list(rng.choice(ids[t], 5, replace=False)) for t in (home, away)}
+    off = home
+    for period in range(1, 5):
+        add(period, 720, "period", "start")
+        sec = 720.0
+        while sec > 16:
+            sec -= rng.uniform(10, 15)
+            foe = away if off == home else home
+            p = 0.52 + (sum(skill[q][0] for q in floor[off])
+                        - sum(skill[q][1] for q in floor[foe])) / 2
+            shooter = int(rng.choice(floor[off]))
+            if rng.random() < p:
+                score[off] += 2
+                add(period, sec, "2pt", "Layup", shooter, off, "Made")
+            else:
+                add(period, sec, "2pt", "Jump Shot", shooter, off, "Missed")
+                sec -= 1
+                add(period, sec, "rebound", "defensive", int(rng.choice(floor[foe])), foe)
+            if rng.random() < 0.25:
+                for t in (home, away):
+                    out = floor[t][rng.integers(5)]
+                    new = int(rng.choice([q for q in ids[t] if q not in floor[t]]))
+                    add(period, sec, "substitution", "out", int(out), t)
+                    add(period, sec, "substitution", "in", new, t)
+                    floor[t][floor[t].index(out)] = new
+            off = foe
+        add(period, 0, "period", "end")
+    return rows, score
+
+
+@pytest.fixture(scope="module")
+def league(tmp_path_factory):
+    rng = np.random.default_rng(0)
+    root = tmp_path_factory.mktemp("league")
+    raw = root / "raw"
+    raw.mkdir()
+    skill, finals = skills(rng), {}
+    for season in SEASONS:
+        rows = []
+        year = season_end_year(season) - 1
+        for n in range(90):
+            home, away = rng.choice(TEAMS, 2, replace=False)
+            gid = f"002{year % 100}{n + 1:05d}"
+            r, finals[gid] = play_game(rng, gid, int(home), int(away), skill)
+            rows += r
+        text = pd.DataFrame(rows, columns=CDN_COLUMNS).to_csv(index=False).encode()
+        with tarfile.open(raw / f"cdnnba_{year}.tar.xz", "w:xz") as tar:
+            info = tarfile.TarInfo(f"cdnnba_{year}.csv")
+            info.size = len(text)
+            tar.addfile(info, io.BytesIO(text))
+    pd.DataFrame({"player_id": list(skill), "name": [f"Player {p}" for p in skill]}).to_csv(
+        raw / "players.csv", index=False)
+    return root, skill, finals
+
+
+@pytest.fixture(autouse=True)
+def offline(monkeypatch):
+    def no_network(*a, **k):
+        raise AssertionError("tests must not touch the network")
+    monkeypatch.setattr(sources.requests, "get", no_network)
+    monkeypatch.setattr(validate, "official_box", lambda *a: None)
+
+
+def run(root, *args):
+    return cli.main(["--data-dir", str(root), *args])
+
+
+def test_whole_pipeline(league, capsys):
+    root, skill, finals = league
+    spec = f"{SEASONS[0]}:{SEASONS[1]}"
+    assert run(root, "build", "--seasons", spec, "--workers", "2") == 0
+    games = load(root, SEASONS, "games").set_index("game_id")
+    assert len(games) == len(finals)
+    for gid, score in finals.items():
+        g = games.loc[gid]
+        assert {g.home: g.home_pts, g.away: g.away_pts} == score
+    assert run(root, "validate") == 0
+    assert run(root, "build", "--seasons", spec) == 0          # nothing left to do
+
+    assert run(root, "fit") == 0
+    r = pd.read_csv(root / "results" / "ratings.csv")
+    assert set(r["season"]) == set(SEASONS)
+    truth = r["player_id"].map(lambda p: skill[p].sum())
+    assert np.corrcoef(truth, r["rapm"])[0, 1] > 0.75
+    np.testing.assert_allclose(r["orapm"] + r["drapm"], r["rapm"], atol=0.0021)
+    for _, s in r.groupby("season"):                           # centred on the average player
+        assert abs(np.average(s["orapm"], weights=s["off_poss"])) < 0.01
+    assert r["rapm_sd"].between(0.1, 10).all()
+    meta = json.loads((root / "results" / "model.json").read_text())
+    assert meta["games"] == len(finals)
+
+    capsys.readouterr()
+    best = r[r["season"] == SEASONS[1]].sort_values("rapm").iloc[-1]
+    assert run(root, "top", "-n", "3", "--min-poss", "0") == 0
+    assert best["player"] in capsys.readouterr().out
+    assert run(root, "player", *best["player"].split()) == 0
+    five = ", ".join(f"Player {1000 + j}" for j in range(5))
+    assert run(root, "matchup", five, five) == 0
+    assert "Expected margin: +0.0" in capsys.readouterr().out
+
+
+def test_missing_data_is_explained(tmp_path, capsys):
+    with pytest.raises(SystemExit, match="fablerapm build"):
+        run(tmp_path, "fit")
+    assert run(tmp_path, "top") == 1
+    assert "fablerapm fit" in capsys.readouterr().err
+
+
+def test_season_specs():
+    assert parse_seasons("2019-20") == ["2019-20"]
+    assert parse_seasons("1998-99:2000-01") == ["1998-99", "1999-00", "2000-01"]
+    assert parse_seasons("2020, 2018-19") == ["2018-19", "2019-20"]
+    assert len(parse_seasons("all")) == 30
+    for bad in ("2019-21", "1995-96", "2020:2019", "", "banana"):
+        with pytest.raises(ValueError):
+            parse_seasons(bad)

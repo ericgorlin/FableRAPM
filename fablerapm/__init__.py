@@ -1,3 +1,3 @@
-"""NBA RAPM pipeline: scraping, possession stints, and ridge-regression RAPM."""
+"""FableRAPM: thirty seasons of NBA player ratings from raw play-by-play."""
 
-__version__ = "0.1.0"
+__version__ = "1.0.0"

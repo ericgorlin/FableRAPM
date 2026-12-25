@@ -6,25 +6,28 @@ import json
 import logging
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict
+from multiprocessing import get_context
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
-from .boxprior import FEATURES
+from .boxprior import FEATURES, read_bio
 from .build import is_built, load_names
-from .config import FIRST_PBP_SEASON_END_YEAR, season_end_year, season_str
+from .config import season_end_year, season_str
 from .dataset import FIXED, N_FOLDS, Season, load_season
-from .evaluate import Prepared, blocks_for, cv_lambda, prepare, ridge
-from .model import Fit, Hyper, fit, optimise
+from .evaluate import Prepared, blocks_for, cv_lambda, fit_model, prepare, ridge
+from .model import Fit, Hyper, optimise
 
 logger = logging.getLogger(__name__)
 
-# Learned once on 1996-97..2025-26 with `fablerapm fit --relearn`; five
+# Learned once on 1996-97..2025-26 by maximum marginal likelihood; a handful of
 # numbers from seven million possessions barely move when a season is added.
-LEARNED = Hyper(sd_o=0.889787, sd_d=1.511652, corr=0.290953, rho_o=0.935392, rho_d=0.937764)
-LEARNED_NO_BOX = Hyper(sd_o=2.494018, sd_d=2.205021, corr=0.176313, rho_o=0.893934,
-                       rho_d=0.937776)
+# Refresh with `fablerapm fit --relearn`.
+LEARNED = Hyper(sd_o=0.7697, sd_d=1.4148, corr=0.2354, rho_o=0.9416, rho_d=0.9132)
+LEARNED_NO_BOX = Hyper(sd_o=2.4940, sd_d=2.2050, corr=0.1763, rho_o=0.8939, rho_d=0.9378)
+LEARNED_ONE_SEASON = Hyper(sd_o=0.6433, sd_d=1.4117, corr=0.2515, rho_o=0.0, rho_d=0.0)
+LEARNED_ONE_SEASON_NO_BOX = Hyper(sd_o=2.6565, sd_d=2.0379, corr=0.2187, rho_o=0.0, rho_d=0.0)
 
 
 def results_dir(data_dir: Path) -> Path:
@@ -46,9 +49,9 @@ def load_prepared(data_dir: Path, seasons: list[str], workers: int = 4) -> Prepa
         missing = sorted(set(range(ends[0], ends[-1] + 1)) - set(ends))
         raise ValueError("seasons must be consecutive; missing "
                          + ", ".join(season_str(y) for y in missing))
-    with ProcessPoolExecutor(min(workers, len(seasons))) as ex:
+    with ProcessPoolExecutor(min(workers, len(seasons)), mp_context=get_context("spawn")) as ex:
         loaded = list(ex.map(load_season, [data_dir] * len(seasons), seasons))
-    return prepare(loaded, first_seasons(data_dir))
+    return prepare(loaded, first_seasons(data_dir), read_bio(data_dir / "raw" / "rosters"))
 
 
 def first_seasons(data_dir: Path) -> dict[int, int]:
@@ -148,11 +151,10 @@ def fit_ratings(data_dir: Path, seasons: list[str] | None = None, relearn: bool 
     if not seasons:
         raise FileNotFoundError("Nothing is built yet. Run `fablerapm build` first.")
     pr = load_prepared(data_dir, seasons)
-    blocks = blocks_for(pr, box=box)
     hyper = LEARNED if box else LEARNED_NO_BOX
     if relearn:
-        hyper, _ = optimise(blocks, hyper, log=logger.info)
-    f = fit(blocks, hyper, want_cov=True)
+        hyper, _ = optimise(blocks_for(pr, box=box), hyper, log=logger.info)
+    f = fit_model(pr, hyper, box=box, want_cov=True)
     names = load_names(data_dir, seasons)
     ratings = table(pr, f, names)
     meta = {
@@ -169,7 +171,7 @@ def fit_ratings(data_dir: Path, seasons: list[str] | None = None, relearn: bool 
         k = len(FEATURES)
         meta["box_weights_per_100"] = {
             n: {"offence": round(100 * float(f.beta[i]), 3),
-                "defence": round(100 * float(f.beta[k + i]), 3)}
+                "defence": round(100 * float(f.beta_def[k + i]), 3)}
             for i, n in enumerate(FEATURES)}
     out = results_dir(data_dir)
     out.mkdir(parents=True, exist_ok=True)

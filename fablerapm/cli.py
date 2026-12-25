@@ -1,479 +1,273 @@
-"""Command-line interface.
+"""Command line.
 
-    fablerapm build       scrape & store stint data (incremental, resumable)
-    fablerapm rapm        fit RAPM from stored stints and write CSVs
-    fablerapm smoke-test  tiny end-to-end run against the live API
+    fablerapm download   fetch raw play-by-play (about 350 MB for all 30 seasons)
+    fablerapm build      parse it into possessions
+    fablerapm validate   check the parse against official NBA box scores
+    fablerapm fit        fit the model, write data/results/ratings.csv
+    fablerapm top        best players of a season
+    fablerapm player     one player's career
+    fablerapm matchup    what two lineups should do to each other
+    fablerapm evaluate   compare rating methods on games they never saw
+    fablerapm explorer   write the interactive web page
+    fablerapm update     add this season's games so far (needs cdn.nba.com)
+    fablerapm all        download + build + validate + fit + explorer
 """
 
+from __future__ import annotations
+
 import argparse
-import json
 import logging
 import sys
+import time
+import unicodedata
 from pathlib import Path
 
-from .config import (
-    DEFAULT_SEASON_TYPES,
-    default_data_dir,
-    parse_season_types,
-    parse_seasons,
-)
+import numpy as np
+import pandas as pd
 
-logger = logging.getLogger(__name__)
+from .config import current_season_end_year, default_data_dir, parse_seasons, season_str
+
+logger = logging.getLogger("fablerapm")
 
 
-def _add_common(parser):
-    parser.add_argument(
-        "--data-dir", type=Path, default=None,
-        help="Data directory (default: ./data, or $FABLERAPM_DATA_DIR)",
-    )
-    parser.add_argument(
-        "--seasons", default="all",
-        help="'all', '2019-20', '1996-97:2005-06', or comma-separated mix",
-    )
-    parser.add_argument(
-        "--season-types", default=",".join(DEFAULT_SEASON_TYPES),
-        help="Comma-separated: regular, playoffs, playin (default: regular,playoffs)",
-    )
+def _plain(s: str) -> str:
+    s = unicodedata.normalize("NFKD", s)
+    return "".join(c for c in s if not unicodedata.combining(c)).lower().strip()
 
 
-def _resolve_common(args):
-    data_dir = args.data_dir or default_data_dir()
-    return data_dir, parse_seasons(args.seasons), parse_season_types(args.season_types)
+def find_player(ratings: pd.DataFrame, query: str) -> int:
+    """Player id for a name; accents and case do not matter."""
+    people = (ratings.groupby(["player_id", "player"])["off_poss"].sum()
+              .reset_index().sort_values("off_poss", ascending=False))
+    q = _plain(query)
+    plain = people["player"].map(_plain)
+    hits = people[plain == q]
+    if hits.empty:
+        hits = people[plain.map(lambda n: all(w in n for w in q.split()))]
+    if hits.empty:
+        raise SystemExit(f"No player matches {query!r}")
+    if len(hits) > 1 and _plain(hits.iloc[0]["player"]) != q:
+        names = ", ".join(hits["player"].head(8))
+        raise SystemExit(f"{query!r} matches several players: {names}")
+    return int(hits.iloc[0]["player_id"])
 
 
-def cmd_build(args) -> int:
-    from .build import build_many
+def _show(df: pd.DataFrame) -> None:
+    print(df.to_string(index=False, float_format=lambda v: f"{v:.1f}"))
 
-    data_dir, seasons, season_types = _resolve_common(args)
-    logger.info(
-        "Building stint data for %d season(s) x %s into %s "
-        "(a full 30-season build makes ~1 API request/sec and takes hours; "
-        "it is resumable, so interrupting is safe)",
-        len(seasons), season_types, data_dir,
-    )
-    summaries = build_many(
-        data_dir, seasons, season_types,
-        game_limit=args.game_limit,
-        refresh_schedule=args.refresh_schedule,
-        retry_failed=args.retry_failed,
-    )
-    failed_total = 0
-    for s in summaries:
-        print(
-            f"{s['season']} {s['season_type']}: {s['processed']}/{s['games']} games, "
-            f"{s['stint_rows']} stint rows, {s['failed']} failed"
-        )
-        failed_total += s["failed"]
-    if failed_total:
-        print(
-            f"\n{failed_total} game(s) failed to parse; see the .manifest.json files "
-            "under data/stints for details. Some can be fixed with pbpstats override "
-            "files in data/raw/overrides (see README), then re-run with --retry-failed."
-        )
+
+def cmd_download(a) -> int:
+    from .sources import download
+    download(a.data_dir, parse_seasons(a.seasons), refresh=a.refresh)
     return 0
 
 
-def cmd_rapm(args) -> int:
-    from .model import run_rapm
+def cmd_build(a) -> int:
+    from .build import build, is_built
+    from .sources import download, mirror_names, raw_dir
 
-    data_dir, seasons, season_types = _resolve_common(args)
-    lam = "cv" if args.ridge_lambda == "cv" else float(args.ridge_lambda)
-    kwargs = dict(
-        lam=lam,
-        prior_kind=args.prior,
-        prior_scale=args.prior_scale,
-        decay=args.decay,
-        playoff_weight=args.playoff_weight,
-        garbage_weight=args.garbage_weight,
-        interactions=args.interactions,
-        offense_curvature=args.offense_curvature,
-        defense_curvature=args.defense_curvature,
-    )
-    if args.tuned:
-        from .tune import load_tuned_config
-
-        cfg = load_tuned_config(data_dir)
-        kwargs = dict(
-            lam=cfg["lambda"],
-            prior_kind=cfg["prior"],
-            prior_scale=cfg["prior_scale"],
-            decay=cfg["decay"],
-            playoff_weight=cfg["playoff_weight"],
-            garbage_weight=cfg["garbage_weight"],
-            interactions=cfg["interactions"],
-            offense_curvature=cfg["offense_curvature"],
-            defense_curvature=cfg["defense_curvature"],
-        )
-        print(f"using tuned config: {kwargs}")
-    written = run_rapm(
-        data_dir, seasons, season_types,
-        pool_seasons=args.pool,
-        combine_types=args.combine_types,
-        min_poss=args.min_poss,
-        fetch_names=not args.no_names,
-        out_dir=args.out_dir,
-        **kwargs,
-    )
-    for path in written:
-        print(f"wrote {path}")
+    seasons = parse_seasons(a.seasons)
+    need = [s for s in seasons if a.force or not is_built(a.data_dir, s)]
+    lacking = [s for s in need if not any(
+        (raw_dir(a.data_dir) / f"{n}.tar.xz").exists() for _, n in mirror_names(s))]
+    if lacking:
+        download(a.data_dir, lacking)
+    t = time.time()
+    rows = build(a.data_dir, seasons, workers=a.workers, force=a.force)
+    if not rows:
+        print("Everything requested is already built.")
+        return 0
+    print(f"{sum(r['games'] for r in rows):,} games, {sum(r['poss'] for r in rows):,} possessions "
+          f"in {time.time() - t:.0f}s; {sum(r['failed'] for r in rows)} games failed")
     return 0
 
 
-def cmd_tune(args) -> int:
-    from .tune import tune
+def cmd_validate(a) -> int:
+    from .validate import validate
+    table, problems = validate(a.data_dir, _built(a))
+    _show(table.rename(columns=lambda c: c.replace("_", " ")))
+    print("\nAll checks passed." if not problems else "\nPROBLEMS\n" + "\n".join(problems))
+    return 1 if problems else 0
 
-    data_dir, seasons, season_types = _resolve_common(args)
-    lam = "cv" if args.ridge_lambda == "cv" else float(args.ridge_lambda)
-    result = tune(
-        data_dir, seasons, season_types,
-        n_seeds=args.seeds, test_frac=args.test_frac,
-        passes=args.passes, lam=lam,
-    )
-    print(json.dumps({k: v for k, v in result.items() if k != "history"}, indent=1))
-    print("use it with: fablerapm rapm --tuned")
+
+def _built(a) -> list[str]:
+    from .ratings import built_seasons
+    have = built_seasons(a.data_dir)
+    if a.seasons == "all":
+        out = have
+    else:
+        out = [s for s in parse_seasons(a.seasons) if s in have]
+    if not out:
+        raise SystemExit("None of those seasons are built yet. Run `fablerapm build` first.")
+    return out
+
+
+def cmd_fit(a) -> int:
+    from .ratings import fit_ratings, results_dir
+    t = time.time()
+    ratings, meta = fit_ratings(a.data_dir, _built(a), relearn=a.relearn, box=not a.no_box)
+    print(f"{meta['possessions']:,} possessions, {len(ratings):,} player-seasons "
+          f"in {time.time() - t:.0f}s -> {results_dir(a.data_dir)}")
+    last = ratings["season"].max()
+    print(f"\nTop 10, {last}")
+    _show(_leaders(ratings[ratings["season"] == last], 10))
     return 0
 
 
-def cmd_validate(args) -> int:
-    from .validate import validate_many
-
-    data_dir, seasons, season_types = _resolve_common(args)
-    reports, ok = validate_many(data_dir, seasons, season_types)
-    for r in reports:
-        status = "OK  " if not r["problems"] else "FAIL"
-        print(
-            f"[{status}] {r['season']} {r['season_type']}: "
-            f"{r.get('games_processed', 0)} games, "
-            f"{r.get('games_failed', 0)} failed, "
-            f"{len(r.get('score_mismatches', []))}/{r.get('score_checked', 0)} "
-            f"score mismatches, {r.get('pts_per_100', float('nan'))} pts/100"
-        )
-        for problem in r["problems"]:
-            print(f"       - {problem}")
-        for m in r.get("score_mismatches", [])[:5]:
-            print(f"       - {m}")
-    print("\nVALIDATION " + ("PASSED" if ok else "FAILED"))
-    return 0 if ok else 1
+def _leaders(r: pd.DataFrame, n: int, min_poss: float | None = None,
+             by: str = "rapm") -> pd.DataFrame:
+    poss = (r["off_poss"] + r["def_poss"]) / 2
+    floor = min_poss if min_poss is not None else 0.35 * poss.max()
+    r = r[poss >= floor].sort_values(by, ascending=False).head(n)
+    out = r[["player", "team", "season", "orapm", "drapm", "rapm", "rapm_sd"]].copy()
+    out.insert(0, "#", range(1, len(out) + 1))
+    out["best in league"] = (100 * r["p_best"]).round().astype(int).astype(str) + "%"
+    return out.rename(columns={"orapm": "off", "drapm": "def", "rapm": "total",
+                               "rapm_sd": "+/-"})
 
 
-def cmd_features(args) -> int:
-    from .features import build_season_features
-
-    data_dir, seasons, season_types = _resolve_common(args)
-    for season in seasons:
-        for season_type in season_types:
-            path = build_season_features(
-                data_dir, season, season_type, tracking=not args.no_tracking
-            )
-            print(f"wrote {path}")
+def cmd_top(a) -> int:
+    from .ratings import load_ratings
+    r = load_ratings(a.data_dir)
+    if a.season == "ever":
+        by = r.copy()
+    else:
+        season = r["season"].max() if a.season == "latest" else parse_seasons(a.season)[0]
+        by = r[r["season"] == season]
+        if by.empty:
+            raise SystemExit(f"No ratings for {season}")
+    col = {"total": "rapm", "off": "orapm", "def": "drapm"}[a.by]
+    _show(_leaders(by, a.n, a.min_poss, col))
     return 0
 
 
-def cmd_spm_train(args) -> int:
-    from .prior import train_spm
-
-    data_dir, seasons, season_types = _resolve_common(args)
-    lam = "cv" if args.ridge_lambda == "cv" else float(args.ridge_lambda)
-    path = train_spm(
-        data_dir, seasons, season_types, lam=lam,
-        garbage_weight=args.garbage_weight,
-    )
-    print(f"wrote {path}")
+def cmd_player(a) -> int:
+    from .ratings import load_ratings
+    r = load_ratings(a.data_dir)
+    x = r[r["player_id"] == find_player(r, " ".join(a.name))]
+    print(x["player"].iloc[0])
+    out = x[["season", "team", "games", "orapm", "drapm", "rapm", "rapm_sd", "plain_rapm"]]
+    _show(out.rename(columns={"orapm": "off", "drapm": "def", "rapm": "total",
+                              "rapm_sd": "+/-", "plain_rapm": "plain RAPM"}))
     return 0
 
 
-def cmd_evaluate(args) -> int:
-    from .evaluate import evaluate_variants
-    from .model import load_stints
-    from .prior import (
-        last_season_prior,
-        spm_model_path,
-        spm_prior,
-        two_phase_prior,
-    )
-
-    data_dir, seasons, season_types = _resolve_common(args)
-    stints = load_stints(data_dir, seasons, season_types)
-    lam = "cv" if args.ridge_lambda == "cv" else float(args.ridge_lambda)
-
-    variants = {"plain": None}
-    for scale in args.two_phase_scales:
-        variants[f"two-phase(scale={scale})"] = (
-            lambda train, s=scale: two_phase_prior(train, lam=lam, scale=s)
-        )
-    for scale in args.last_season_scales:
-        # built from the season before the evaluated scope: disjoint data,
-        # independent of the train/holdout split
-        variants[f"last-season(scale={scale})"] = (
-            lambda train, s=scale: last_season_prior(
-                data_dir, seasons, season_types, lam=lam, scale=s
-            )
-        )
-    if args.spm:
-        if not spm_model_path(data_dir).exists():
-            print("No SPM model found; run `fablerapm spm-train` first")
-            return 1
-        # SPM prior comes from features + a saved model, independent of the
-        # train/holdout stint split, so it can't leak holdout outcomes
-        variants["spm"] = lambda train: spm_prior(data_dir, seasons, season_types)
-    if args.interactions:
-        variants["interactions"] = {"prior_fn": None, "interactions": True}
-
-    import pandas as pd
-
-    tables = []
-    for decay in args.decays:
-        for gw in args.garbage_weights:
-            for pw in args.playoff_weights:
-                t = evaluate_variants(
-                    stints, variants, lam=lam,
-                    test_frac=args.test_frac, seed=args.seed,
-                    decay=decay, playoff_weight=pw, garbage_weight=gw,
-                    score_garbage=not args.holdout_no_garbage,
-                )
-                t.insert(1, "decay", decay)
-                t.insert(2, "garbage_wt", gw)
-                t.insert(3, "playoff_wt", pw)
-                tables.append(t)
-    table = pd.concat(tables, ignore_index=True).sort_values(
-        "holdout_mse", ignore_index=True
-    )
-    print(table.to_string(index=False, float_format="%.4f"))
+def cmd_matchup(a) -> int:
+    from .ratings import load_ratings
+    r = load_ratings(a.data_dir)
+    net, var = np.zeros(2), np.zeros(2)
+    for i, side in enumerate((a.lineup, a.versus)):
+        if not side:
+            print("\nvs. a league-average lineup")
+            continue
+        names = [n.strip() for n in side.split(",")]
+        if len(names) != 5:
+            raise SystemExit("A lineup needs exactly five comma-separated players")
+        rows = []
+        for n in names:
+            n, _, season = n.partition("@")
+            pid = find_player(r, n)
+            x = r[r["player_id"] == pid].sort_values("season")
+            if season:
+                x = x[x["season"] == parse_seasons(season)[0]]
+                if x.empty:
+                    raise SystemExit(f"{n} has no {season} season")
+            rows.append(x.iloc[-1])
+        t = pd.DataFrame(rows)[["player", "season", "orapm", "drapm", "rapm"]]
+        print("\n" + t.rename(columns={"orapm": "off", "drapm": "def", "rapm": "total"})
+              .to_string(index=False, float_format=lambda v: f"{v:.1f}"))
+        net[i] = t["rapm"].sum()
+        var[i] = sum(x["rapm_sd"] ** 2 for x in rows)
+    print(f"\nExpected margin: {net[0] - net[1]:+.1f} per 100 possessions "
+          f"(+/- {np.sqrt(var.sum()):.1f}), about {(net[0] - net[1]):+.0f} over a full game")
     return 0
 
 
-def cmd_smoke_test(args) -> int:
-    from .smoke import run_smoke_test
+def cmd_evaluate(a) -> int:
+    from .evaluate import run_evaluation
+    run_evaluation(a.data_dir, _built(a), quick=a.quick)
+    return 0
 
-    data_dir = args.data_dir or (default_data_dir() / "smoke")
-    return run_smoke_test(
-        data_dir=data_dir,
-        season=args.season,
-        regular_games=args.regular_games,
-        playoff_games=args.playoff_games,
-    )
+
+def cmd_explorer(a) -> int:
+    from .explorer import write_explorer
+    print(f"wrote {write_explorer(a.data_dir, a.out)}")
+    return 0
+
+
+def cmd_update(a) -> int:
+    from .build import build
+    from .sources import download, fetch_live
+    season = season_str(current_season_end_year())
+    download(a.data_dir, [season])   # rosters, for birth dates
+    n = fetch_live(a.data_dir, season)
+    print(f"{n} new games")
+    if n:
+        build(a.data_dir, [season], force=True)
+        a.relearn = a.no_box = False
+        a.seasons = "all"
+        return cmd_fit(a)
+    return 0
+
+
+def cmd_all(a) -> int:
+    a.refresh = a.force = a.relearn = a.no_box = False
+    a.workers = a.out = None
+    for step in (cmd_download, cmd_build, cmd_validate, cmd_fit, cmd_explorer):
+        code = step(a)
+        if code:
+            return code
+    return 0
 
 
 def main(argv=None) -> int:
-    logging.basicConfig(
-        level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
-    )
-    parser = argparse.ArgumentParser(
-        prog="fablerapm",
-        description="NBA RAPM pipeline (exact possession stints + ridge regression)",
-    )
-    sub = parser.add_subparsers(dest="command", required=True)
+    parser = argparse.ArgumentParser(prog="fablerapm", description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--data-dir", type=Path, default=None,
+                        help="default: ./data, or $FABLERAPM_DATA_DIR")
+    sub = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
 
-    p_build = sub.add_parser("build", help="Scrape & store stint data (incremental)")
-    _add_common(p_build)
-    p_build.add_argument(
-        "--game-limit", type=int, default=None,
-        help="Only process the first N games per season/type (for testing)",
-    )
-    p_build.add_argument(
-        "--refresh-schedule", action="store_true",
-        help="Refetch season schedules even if cached",
-    )
-    p_build.add_argument(
-        "--retry-failed", action="store_true",
-        help="Retry games that failed to parse on previous runs",
-    )
-    p_build.set_defaults(func=cmd_build)
+    def add(name, fn, seasons=False):
+        p = sub.add_parser(name)
+        p.set_defaults(func=fn)
+        if seasons:
+            p.add_argument("--seasons", default="all",
+                           help="all, 2023-24, 2015-16:2023-24, recent-5, or a mix")
+        return p
 
-    p_rapm = sub.add_parser("rapm", help="Fit RAPM from stored stints, write CSVs")
-    _add_common(p_rapm)
-    p_rapm.add_argument(
-        "--pool", action="store_true",
-        help="Pool all requested seasons into one regression "
-        "(default: one output per season)",
-    )
-    p_rapm.add_argument(
-        "--combine-types", action="store_true",
-        help="Pool regular season + playoffs together "
-        "(default: separate outputs per season type)",
-    )
-    p_rapm.add_argument(
-        "--lambda", dest="ridge_lambda", default="cv",
-        help="Ridge strength: 'cv' (game-grouped cross-validation, default) "
-        "or a fixed number",
-    )
-    p_rapm.add_argument(
-        "--min-poss", type=float, default=0,
-        help="Drop players below this many possessions from the OUTPUT "
-        "(they always stay in the regression)",
-    )
-    p_rapm.add_argument(
-        "--no-names", action="store_true",
-        help="Skip fetching player names (fully offline)",
-    )
-    p_rapm.add_argument("--out-dir", type=Path, default=None)
-    p_rapm.add_argument(
-        "--prior", choices=["none", "two-phase", "spm", "last-season"],
-        default="none",
-        help="Shrinkage target: 'two-phase' uses a first-pass RAPM (helps "
-        "star compression), 'spm' uses the trained box/tracking model, "
-        "'last-season' uses the previous season's RAPM",
-    )
-    p_rapm.add_argument(
-        "--prior-scale", type=float, default=1.0,
-        help="Scale applied to two-phase/last-season priors (default 1.0; "
-        "~0.5-0.8 is sensible for last-season)",
-    )
-    p_rapm.add_argument(
-        "--decay", type=float, default=1.0,
-        help="Per-season weight decay for pooled multi-season fits: stint "
-        "weight *= decay ** years_before_most_recent (default 1.0 = equal)",
-    )
-    p_rapm.add_argument(
-        "--playoff-weight", type=float, default=1.5,
-        help="Weight multiplier for playoff/play-in stints when season "
-        "types are pooled with --combine-types (default 1.5; has no effect "
-        "on single-type fits). Tune with `evaluate --playoff-weights`",
-    )
-    p_rapm.add_argument(
-        "--garbage-weight", type=float, default=1.0,
-        help="Weight multiplier for garbage-time stints: 1.0 keeps (default), "
-        "0 drops, in between downweights",
-    )
-    p_rapm.add_argument(
-        "--interactions", action="store_true",
-        help="Nonlinear two-phase RAPM: learned talent-concentration terms "
-        "so diminishing returns of stacked lineups aren't deducted from "
-        "stars",
-    )
-    p_rapm.add_argument(
-        "--offense-curvature",
-        choices=["diminishing", "free", "none"], default="diminishing",
-        help="Sign constraint on offensive concentration terms: diminishing "
-        "(concave only, default — robust to the shrinkage artifact), free "
-        "(learn sign from data; validate with evaluate), none (terms off)",
-    )
-    p_rapm.add_argument(
-        "--defense-curvature",
-        choices=["diminishing", "free", "none"], default="diminishing",
-        help="Same for defensive terms (defense may have weakest-link "
-        "synergy rather than diminishing returns, so free is most "
-        "defensible here)",
-    )
-    p_rapm.add_argument(
-        "--tuned", action="store_true",
-        help="Fit with the configuration learned by `fablerapm tune` "
-        "(overrides the model flags above)",
-    )
-    p_rapm.set_defaults(func=cmd_rapm)
+    add("download", cmd_download, True).add_argument("--refresh", action="store_true")
+    p = add("build", cmd_build, True)
+    p.add_argument("--force", action="store_true", help="re-parse seasons already built")
+    p.add_argument("--workers", type=int, default=None)
+    add("validate", cmd_validate, True)
+    p = add("fit", cmd_fit, True)
+    p.add_argument("--relearn", action="store_true",
+                   help="re-estimate the prior's strengths (several minutes)")
+    p.add_argument("--no-box", action="store_true",
+                   help="lineup results only, ignoring box scores")
+    p = add("top", cmd_top)
+    p.add_argument("season", nargs="?", default="latest", help="2015-16, latest, or ever")
+    p.add_argument("-n", type=int, default=20)
+    p.add_argument("--by", choices=["total", "off", "def"], default="total")
+    p.add_argument("--min-poss", type=float, default=None)
+    add("player", cmd_player).add_argument("name", nargs="+")
+    p = add("matchup", cmd_matchup)
+    p.add_argument("lineup", help='"A, B, C, D, E"; add @2015-16 to pick a season')
+    p.add_argument("versus", nargs="?")
+    add("evaluate", cmd_evaluate, True).add_argument(
+        "--quick", action="store_true", help="hold-out test only, two folds")
+    add("explorer", cmd_explorer).add_argument("--out", type=Path, default=None)
+    add("update", cmd_update)
+    add("all", cmd_all, True)
 
-    p_tune = sub.add_parser(
-        "tune",
-        help="Learn every tunable free parameter from held-out games and "
-        "save the winning config (use via `rapm --tuned`)",
-    )
-    _add_common(p_tune)
-    p_tune.add_argument("--lambda", dest="ridge_lambda", default="cv")
-    p_tune.add_argument(
-        "--seeds", type=int, default=3,
-        help="Number of holdout splits to average (default 3; more = "
-        "slower but less noise-chasing)",
-    )
-    p_tune.add_argument("--test-frac", type=float, default=0.2)
-    p_tune.add_argument(
-        "--passes", type=int, default=1,
-        help="Coordinate-descent passes over the parameter grids",
-    )
-    # tuning on all 30 seasons is slow and mixes eras; recent seasons are
-    # the sensible zero-decision default (override with --seasons)
-    p_tune.set_defaults(func=cmd_tune, seasons="recent-3")
-
-    p_val = sub.add_parser(
-        "validate",
-        help="Cross-check stored stints against official game-log scores "
-        "(offline, run after build)",
-    )
-    _add_common(p_val)
-    p_val.set_defaults(func=cmd_validate)
-
-    p_feat = sub.add_parser(
-        "features",
-        help="Scrape per-player box score + tracking features (for SPM prior)",
-    )
-    _add_common(p_feat)
-    p_feat.add_argument(
-        "--no-tracking", action="store_true",
-        help="Skip player-tracking endpoints (tracking exists 2013-14+)",
-    )
-    p_feat.set_defaults(func=cmd_features)
-
-    p_spm = sub.add_parser(
-        "spm-train",
-        help="Train the SPM prior model from stored features + stint data",
-    )
-    _add_common(p_spm)
-    p_spm.add_argument("--lambda", dest="ridge_lambda", default="cv")
-    p_spm.add_argument(
-        "--garbage-weight", type=float, default=1.0,
-        help="Garbage-time weight for the RAPM target fits; match what you "
-        "use in `rapm` so the prior predicts the same quantity",
-    )
-    p_spm.set_defaults(func=cmd_spm_train)
-
-    p_eval = sub.add_parser(
-        "evaluate",
-        help="Compare RAPM variants by weighted MSE on held-out games",
-    )
-    _add_common(p_eval)
-    p_eval.add_argument("--lambda", dest="ridge_lambda", default="cv")
-    p_eval.add_argument(
-        "--two-phase-scales", type=float, nargs="*", default=[1.0],
-        help="Two-phase prior scales to evaluate (default: 1.0)",
-    )
-    p_eval.add_argument(
-        "--last-season-scales", type=float, nargs="*", default=[],
-        help="Also evaluate last-season priors at these scales "
-        "(needs the previous season's stints built)",
-    )
-    p_eval.add_argument(
-        "--spm", action="store_true",
-        help="Also evaluate the trained SPM prior (needs spm-train first). "
-        "IMPORTANT: train the SPM on seasons disjoint from the evaluated "
-        "ones — its RAPM targets otherwise saw these games",
-    )
-    p_eval.add_argument(
-        "--interactions", action="store_true",
-        help="Also evaluate nonlinear two-phase RAPM (lineup-talent "
-        "interaction terms)",
-    )
-    p_eval.add_argument(
-        "--decays", type=float, nargs="*", default=[1.0],
-        help="Season-decay values to grid over (default: 1.0)",
-    )
-    p_eval.add_argument(
-        "--garbage-weights", type=float, nargs="*", default=[1.0],
-        help="Garbage-time weights to grid over (default: 1.0)",
-    )
-    p_eval.add_argument(
-        "--playoff-weights", type=float, nargs="*", default=[1.0],
-        help="Playoff-stint weights to grid over (default: 1.0)",
-    )
-    p_eval.add_argument(
-        "--holdout-no-garbage", action="store_true",
-        help="Exclude garbage-time rows from the holdout metric "
-        "(recommended when tuning --garbage-weights)",
-    )
-    p_eval.add_argument("--test-frac", type=float, default=0.2)
-    p_eval.add_argument("--seed", type=int, default=0)
-    p_eval.set_defaults(func=cmd_evaluate)
-
-    p_smoke = sub.add_parser(
-        "smoke-test",
-        help="End-to-end test on a handful of live-API games (~8 requests)",
-    )
-    p_smoke.add_argument("--data-dir", type=Path, default=None)
-    p_smoke.add_argument("--season", default="2023-24")
-    p_smoke.add_argument("--regular-games", type=int, default=3)
-    p_smoke.add_argument("--playoff-games", type=int, default=2)
-    p_smoke.set_defaults(func=cmd_smoke_test)
-
-    args = parser.parse_args(argv)
-    return args.func(args)
+    a = parser.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    a.data_dir = a.data_dir or default_data_dir()
+    try:
+        return a.func(a)
+    except (FileNotFoundError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

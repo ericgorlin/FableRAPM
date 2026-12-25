@@ -1,12 +1,13 @@
-"""Where raw play-by-play comes from.
-
-Two sources, both free and neither needing an API key:
+"""Where raw data comes from. All free, no API keys.
 
 * **mirror** -- https://github.com/shufinskiy/nba_data publishes every
   season's play-by-play as one compressed CSV. Thirty seasons are a ~350 MB
   download that takes minutes, versus ~40,000 throttled API calls.
 * **live** -- cdn.nba.com's public JSON feed, for games too recent for the
   mirror. Same format as the mirror's ``cdnnba`` files.
+* **rosters and official box scores** --
+  https://github.com/sportsdataverse/sportsdataverse-data, used for birth
+  dates and to audit the parser.
 """
 
 from __future__ import annotations
@@ -31,6 +32,7 @@ logger = logging.getLogger(__name__)
 MIRROR = "https://raw.githubusercontent.com/shufinskiy/nba_data/main/datasets/"
 PLAYER_LIST = ("https://raw.githubusercontent.com/swar/nba_api/master/"
                "src/nba_api/stats/library/data.py")
+SPORTSDATAVERSE = "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/"
 LIVE = "https://cdn.nba.com/static/json/"
 FEEDS = {  # preference order; each game is taken from the first that has it
     "cdn": ("cdnnba", CDN_COLUMNS, 2021),
@@ -95,6 +97,10 @@ def download(data_dir: Path, seasons: list[str], refresh: bool = False) -> None:
             path = raw_dir(data_dir) / f"{stem}.tar.xz"
             if refresh or not path.exists():
                 jobs.append((path, MIRROR + path.name))
+        roster = raw_dir(data_dir) / "rosters" / f"{season_end_year(season)}.csv"
+        if refresh or not roster.exists():
+            jobs.append((roster, f"{SPORTSDATAVERSE}nba_stats_rosters/"
+                                 f"rosters_{season_end_year(season)}.csv"))
     if not (raw_dir(data_dir) / "players.csv").exists() or refresh:
         _download_players(data_dir)
     if not jobs:
@@ -104,12 +110,12 @@ def download(data_dir: Path, seasons: list[str], refresh: bool = False) -> None:
         path, url = job
         r = _get(url)
         if r is None:
-            logger.info("mirror has no %s", path.name)
+            logger.info("not published: %s", path.name)
             return 0
         _save(path, r.content)
         return len(r.content)
 
-    logger.info("downloading %d archives from the mirror", len(jobs))
+    logger.info("downloading %d files", len(jobs))
     with ThreadPoolExecutor(6) as ex:
         total = sum(ex.map(fetch, jobs))
     logger.info("downloaded %.0f MB", total / 1e6)
@@ -134,6 +140,18 @@ def player_list(data_dir: Path) -> dict[int, str]:
         return {}
     df = pd.read_csv(path)
     return dict(zip(df["player_id"].astype(int), df["name"].astype(str)))
+
+
+def official_box(data_dir: Path, season: str) -> pd.DataFrame | None:
+    """The league's official player box scores (downloaded once)."""
+    end = season_end_year(season)
+    path = raw_dir(data_dir) / "official" / f"{end}.parquet"
+    if not path.exists():
+        r = _get(f"{SPORTSDATAVERSE}nba_stats_player_boxscores/player_boxscores_{end}.parquet")
+        if r is None:
+            return None
+        _save(path, r.content)
+    return pd.read_parquet(path)
 
 
 def read_archive(path: Path, columns: list[str]) -> pd.DataFrame:

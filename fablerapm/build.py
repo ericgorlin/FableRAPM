@@ -13,6 +13,7 @@ from __future__ import annotations
 import logging
 import os
 from concurrent.futures import ProcessPoolExecutor
+from multiprocessing import get_context
 from pathlib import Path
 
 import numpy as np
@@ -138,7 +139,7 @@ def build(data_dir: Path, seasons: list[str], workers: int | None = None,
     workers = workers or min(os.cpu_count() or 1, len(todo))
     if workers == 1:
         return [_logged(build_season(data_dir, s)) for s in todo]
-    with ProcessPoolExecutor(workers) as ex:
+    with ProcessPoolExecutor(workers, mp_context=get_context("spawn")) as ex:
         return [_logged(r) for r in ex.map(build_season, [data_dir] * len(todo), todo)]
 
 

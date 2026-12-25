@@ -23,7 +23,8 @@ import pandas as pd
 
 from .boxprior import FEATURES
 from .dataset import FIXED, N_FOLDS, Season
-from .evaluate import Prepared, blocks_for, predict, with_response
+from .evaluate import Prepared, blocks_for, fit_model, predict, with_response
+from .luck import DEFENCE
 from .model import Hyper, fit
 
 SKILLS = {  # lineup totals of these box skills (z-scores), offence and defence
@@ -76,13 +77,13 @@ def run(pr: Prepared, hyper: Hyper, responses: list[np.ndarray] | None = None,
     n = 0
     preds, resid, side = [], [], []
     for k in range(N_FOLDS):
-        blocks = blocks_for(pr, box=True, hold=k)
-        f = fit(blocks, hyper)
+        f = fit_model(pr, hyper, hold=k, luck=None if responses else DEFENCE, overlap=0.0)
         for t, s in enumerate(pr.seasons):
             rows = np.flatnonzero(s.fold == k)
             y = (responses[t] if responses else s.y)[rows]
             r = 100 * (y - predict(s, rows, f.off[s.season], f.deff[s.season], f.fixed[s.season]))
-            F, names, n_lin = _features(s, rows, f.off[s.season], f.deff[s.season], blocks[t].Z)
+            F, names, n_lin = _features(s, rows, f.off[s.season], f.deff[s.season],
+                                       pr.feature(t, (k,)))
             G = np.column_stack([s.fixed[rows], F])
             G -= G.mean(0)           # absorbs season-level drift
             r = r - r.mean()

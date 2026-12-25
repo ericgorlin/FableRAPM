@@ -1,10 +1,14 @@
 """Take shooting luck out of the training target.
 
 Whether an open three drops is mostly noise from the point of view of the
-other nine players on the floor. Replacing each make or miss with the
-shooter's own (shrunken) percentage keeps "who took what shot" and discards
-"did it happen to go in". Whether that helps is an empirical question, so the
-strength is a dial: 0 = actual points, 1 = fully expected points.
+defenders. Replacing part of each make or miss with the shooter's own
+(shrunken) percentage keeps "who took what shot" and discards some of "did it
+happen to go in". The strength is a dial: 0 = actual points, 1 = expected.
+
+Tested on hidden games: half strength on threes helps defensive ratings
+(``DEFENCE``) and does nothing for offensive ones, where a star's passing and
+gravity really do raise his team-mates' percentages. Free throws and twos are
+not worth adjusting.
 """
 
 from __future__ import annotations
@@ -21,6 +25,9 @@ class Luck:
     three: float = 0.0
     ft: float = 0.0
     two: float = 0.0
+
+
+DEFENCE = Luck(three=0.5)
 
 
 def shrunk_pct(shooter: np.ndarray, made: np.ndarray, seen: np.ndarray) -> np.ndarray:
