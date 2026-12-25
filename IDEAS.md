@@ -85,7 +85,7 @@ The first version's README ended with this to-do list.
 | 7. Parallel parsing | Done: all 30 seasons in about two minutes on four cores. |
 | 8. Aging curve in the prior | Done as a shared curve; personal curves parked. |
 | Experiment 3: which prior is best? | Box score plus other seasons, by a wide margin. |
-| Experiment 4: LeBron and KG with stacked stars | Answered. Overlap is real, but LeBron's Miami seasons move by 0.01 or less. Garnett's 2003-04 rates among the very best seasons on record. |
+| Experiment 4: LeBron and KG with stacked stars | Answered. Overlap is real, but LeBron's Miami seasons move by 0.02 or less. Garnett's 2003-04 rates among the very best seasons on record. |
 | Experiment 5: can defence have synergy? | No sign of it. Stacking rim protectors hints at the opposite, slightly diminishing returns (0.09 ± 0.03 more points allowed). |
 
 ## Caveats worth remembering
