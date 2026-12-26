@@ -211,6 +211,10 @@ def test_only_forecasts_use_a_shared_age_curve(league):
     k = len(FEATURES)
     np.testing.assert_allclose(f.beta[ix + [k + i for i in ix]], 0, atol=1e-12)
     from dataclasses import replace
-    assert (replace(pr, aging=True).feature(1)[:, ix[0]] != 0).any()
+    old = replace(pr, aging=True)
+    assert (old.feature(1)[:, ix[0]] != 0).any()
+    from fablerapm.evaluate import with_response
+    kept = with_response(old, [s.y for s in old.seasons])       # every fit goes through this
+    assert kept.aging and kept.tracking == old.tracking
     gains, detail = forecast(pr, Hyper(4, 4, 0, 0.9, 0.9), Hyper(4, 4, 0, 0.9, 0.9), min_history=2)
     assert np.isfinite(detail["nats"]).all() and "new model" in gains

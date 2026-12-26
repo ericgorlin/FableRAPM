@@ -136,7 +136,7 @@ def with_response(pr: Prepared, ys: list[np.ndarray], use=None) -> Prepared:
             new.append(Moments(m.A, np.r_[s.X(rows).T @ yk, s.fixed[rows].T @ yk],
                                float(yk @ yk), m.n))
         folds.append(new)
-    return Prepared(pr.seasons, folds, pr.first, pr.history, pr.tracking)
+    return replace(pr, folds=folds)
 
 
 # Prior variance of "how much he differs in the playoffs", relative to that of
