@@ -40,11 +40,13 @@ standard errors is noise. Measured December 2026 on 1996-97 to 2025-26.
 | **A cutoff for who counts as a star** | The first version gave the top 11 regulars +1.5, fading out by the 30th. A hand-drawn line. The smooth rule predicts hidden playoff games about as well (-3 ± 2, with the cutoff having been chosen on the same games). |
 | **Rebound chances and box-outs** | Season totals of things that only happen after a miss, so they leak results. With them, tracking looked worth 2.9% on hidden games while making forecasts worse. |
 | **Giving tracking stats full freedom** | -82 ± 14 when forecasting: 30 extra weights, many near-duplicates. |
-| **Original two-phase** (fit, then refit toward the first fit) | 13% worse than plain RAPM with one penalty for both phases; 0.6% better with each tuned (+20 ± 8 over 12 seasons). Passes over the same games are epochs of training: more of them means less regularization, not more knowledge. For a direction the data measure with strength d, one pass keeps d/(d+λ) of the raw signal and two keep 1-(λ/(d+λ))², the same as one pass with penalty λ²/(d+2λ). So shrinkage fades faster for players who play more, whether they are good or lucky. Stars stay 1.1 points too low, against 0.8 for plain RAPM and 0.1 to 0.3 for the new model (all ± 0.2). A second pass pays only if the first changes what it is asked: see the playoff gain and scorer overlap above, and pair chemistry below. |
+| **Original two-phase** (fit, then refit toward the first fit) | 13% worse than plain RAPM with one penalty for both phases; 0.6% better with each tuned (+20 ± 8 over 12 seasons). Passes over the same games are epochs of training: more of them means less regularization, not more knowledge. For a direction the data measure with strength d, one pass keeps d/(d+λ) of the raw signal and two keep 1-(λ/(d+λ))², the same as one pass with penalty λ²/(d+2λ). So shrinkage fades faster for players who play more, whether they are good or lucky. Stars stay 1.1 points too low, against 0.8 for plain RAPM and 0.1 to 0.3 for the new model (all ± 0.2). A second pass pays only if the first changes what it is asked: see the playoff gain and scorer overlap above. |
 | **Last season's RAPM as the prior** | 8% better than plain RAPM (9,460). A good idea, overtaken by letting skill drift across all seasons. |
 | **One aging curve for everybody, in the ratings** | Removed. It predicted hidden games of 2016-17 on barely better (13 ± 7 of 3,875) while marking down everyone under 22 and everyone over 37, by about 0.6 on average and up to 1.6. Each player's own box scores and lineup results trace his career instead. |
 | **Personal aging curves** | A small personal trend helps by +13 ± 4, about 0.1%, at four times the cost; a larger one hurts (-43 ± 17). Letting skill move faster when young: +6 ± 2. When old: +1 ± 1. A box score already traces a career, so little is left to explain. |
 | **One number per career** | The box score does all the year-to-year work and lineups add a single constant for the whole career. Fits worse than letting that part drift: log-likelihood -91 with neighbouring seasons' box scores blended in, -255 with each season's alone. Close, but players change in ways a box score misses. A constant plus drift is untested. |
+| **Reining in extreme stats** | The worry: nobody else has Wembanyama's stat line, so a straight-line formula may overshoot. Cutting every rate off at 3, 2.5 or 2 SD makes hidden games worse (-5 ± 3, -14 ± 5, -31 ± 7): extreme stats earn their credit. Capping only the bonus for very high usage gains +3 ± 2 to +5 ± 4, within noise; dropping it costs -10 ± 5. Left alone. |
+| **Pair chemistry** | Rate individuals first, then give every pair of teammates its own effect. Within a season it helps on hidden games (+21 ± 6 of 3,863 on offence, nothing on defence). But it does not last: last season's pair effects do not predict this season's at all (-4 ± 4), and carrying them over adds nothing (+0.6 ± 1.6), across about 700 pairs a season. So it is something about that season, not two players who bring out the best in each other. |
 | **Looser shrinkage for stars** (Student-t prior) | +10 ± 3 overall and +0.7 ± 0.8 for top-five stars. Real but too small to justify. Code kept in `model.star_scales`. |
 | **Original superteam terms** (`--interactions`) | The sign-limited version set itself to zero in all six seasons tested, and predicted worse than plain (191 vs 278). Unrestricted: 94. |
 | **Down-weighting garbage time** | 274 at half weight and 266 at zero, against 278 for plain RAPM. |
@@ -65,12 +67,6 @@ rest.
 
 Roughly in order of how promising they look.
 
-0. **Pair chemistry.** Tested, not yet in the ratings. Rate individuals first,
-   then give every pair of teammates its own effect. On hidden games of
-   2016-17 to 2025-26 this helps on offence (+18 ± 4, a typical pair being
-   worth about 0.5 points either way) and not on defence (-4 ± 3). LeBron James
-   and Kyrie Irving in 2016-17 come out among the best pairs. Carrying a pair
-   over from season to season would be the next step.
 1. **Next-season projections as a product.** `evaluate.project` already makes
    them for testing. They run about 20% too spread out, so they need pulling
    in before anyone reads them.
