@@ -20,7 +20,7 @@ There are two versions, and they never share data:
   ten players on the floor are worked out for every possession, and checked
   against the NBA's official box scores.
 - **Better than plain RAPM at predicting games it has never seen**: by 49% in
-  the tracking version and 42% in the box version. At forecasting a whole
+  the tracking version and 41% in the box version. At forecasting a whole
   future season from the past, by 75% and 55%.
 - **Every rating has a ±**, and the design choices that matter were tested on
   hidden games. [IDEAS.md](IDEAS.md) lists what was kept, what was parked, and

@@ -7,7 +7,7 @@ Every idea this project has had: what happened to it, and why. Sections:
 **How things are scored.** Hide a fifth of all games, rate players on the
 rest, predict every hidden possession from who was on the floor; repeat five
 times. Scores ("points" below) are log-likelihood gains over knowing only the
-season, home court and score. On the box version the full model gets **12,447**;
+season, home court and score. On the box version the full model gets **12,407**;
 plain RAPM gets **8,772**. The ± is one standard error, clustered by game. A gap under two
 standard errors is noise. Measured December 2026 on 1996-97 to 2025-26.
 
@@ -15,11 +15,11 @@ standard errors is noise. Measured December 2026 on 1996-97 to 2025-26.
 
 | Idea | Effect | Notes |
 |---|---|---|
-| **Box score as the starting guess** | 1,111 ± 56 worse without it | Stats come from our own play-by-play. They explain most of offence and little of defence: the spread left unexplained falls from 2.5 to 0.7 points on offence, 2.1 to 1.4 on defence. |
-| **Learning from other seasons** | 890 ± 47 worse without it | A player's level drifts from year to year instead of resetting. Neighbouring seasons also steady his box stats, which fixed five-game seasons reading as a collapse (Curry's 2019-20). |
-| **Correcting for the score** | 363 ± 23 worse without it | Teams ease off with a lead. Also the main cure for underrated stars: a top-15 player comes out 0.64 points too low without it, 0.19 with it. (This counts better player ratings only, not what the score itself predicts.) |
-| **Forgiving three-point luck, defence only** | +79 ± 11 | Half of each three's luck is removed. Costs about 0.1 on how the top five are rated. |
-| **Overlap of high-usage scorers** ("there is only one ball") | +39 ± 8 | Lineups full of shot-takers score less than the sum of their parts: -0.25 points per 100 per squared SD, 8 SE from zero. Simulated leagues with no overlap give +0.01 ± 0.01. Moves regulars by at most about 0.25. What costs a lineup is needing the ball, not being good: stacking high-*value* offensive players costs nothing (-0.02 ± 0.03). |
+| **Box score as the starting guess** | 1,070 ± 55 worse without it | Stats come from our own play-by-play. They explain most of offence and little of defence: the spread left unexplained falls from 2.5 to 0.7 points on offence, 2.1 to 1.4 on defence. |
+| **Learning from other seasons** | 907 ± 47 worse without it | A player's level drifts from year to year instead of resetting. Neighbouring seasons also steady his box stats, which fixed five-game seasons reading as a collapse (Curry's 2019-20). |
+| **Correcting for the score** | 368 ± 23 worse without it | Teams ease off with a lead. Also the main cure for underrated stars: a top-15 player comes out 0.64 points too low without it, 0.19 with it. (This counts better player ratings only, not what the score itself predicts.) |
+| **Forgiving three-point luck, defence only** | +82 ± 11 | Half of each three's luck is removed. Costs about 0.1 on how the top five are rated. |
+| **Overlap of high-usage scorers** ("there is only one ball") | +38 ± 8 | Lineups full of shot-takers score less than the sum of their parts: -0.25 points per 100 per squared SD, 8 SE from zero. Simulated leagues with no overlap give +0.01 ± 0.01. Moves regulars by at most about 0.25. What costs a lineup is needing the ball, not being good: stacking high-*value* offensive players costs nothing (-0.02 ± 0.03). |
 | **A separate playoff rating** | good players gain about 13% ± 6% of their rating | Measured on hidden playoff games of all 30 seasons. A +10 player plays like +11.3; below-average players neither gain nor lose. A first pass rates everyone, the second applies the gain. Noisy season to season: six-season blocks range from -3% to +32%. |
 | **His own playoff record** | +4 ± 2 on playoff games | Everyone gets a personal playoff adjustment, heavily shrunk: a typical regular moves 0.1 and hardly anyone more than 0.7. Re-tested with looser settings, which predicted hidden playoff games worse: 629 as is, 628 at 2.5 times the freedom, 620 at 5 times, 597 at 10 times, 626 with none. |
 | **Career ratings** (`careers.py`) | - | Average, peak season, best five years in a row, best five of any, and wins added over the ninth or tenth man (who rates -2; 32 points make a win). The seasons were already fitted together, so a weighted average of them is the model's own best estimate. The ± needs the shared errors between seasons, which are worked out exactly. |
