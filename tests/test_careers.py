@@ -95,22 +95,29 @@ def test_table_wins_and_peak(fitted):
     pr, f = fitted
     span = ca.possessions(pr)
     parts = ca.season_parts(pr, f, span)
-    two = ca.peak_span(pr, span, parts, years=2)
+    two = ca.row_span(span, parts, years=2)
     assert ((two.n > 0).sum(1) <= 2).all()
-    worth = lambda sp: (sp.n * (parts[..., 0] + parts[..., 1] - sum(ca.REPLACEMENT))).sum(1)
+    mean = lambda sp: ((sp.n + sp.m) * (parts[..., 0] + parts[..., 1])).sum(1) / (sp.n + sp.m).sum(1)
     for pick in ([1, 1, 0], [0, 1, 1]):
         other = ca.Span(span.pids, span.n * pick, span.m * pick, span.index)
-        assert (worth(two) >= worth(other) - 1e-9).all()
+        assert (mean(two) >= mean(other) - 1e-9).all()
 
-    # any years: at least as valuable as the same number in a row
-    free = ca.best_span(pr, span, parts, years=2)
+    one = ca.best_span(span, parts, years=1)
+    assert ((one.n + one.m > 0).sum(1) == 1).all()
+
+    # any years: at least as good as the same number in a row
+    free = ca.best_span(span, parts, years=2)
     assert ((free.n + free.m > 0).sum(1) <= 2).all()
-    assert (worth(free) >= worth(two) - 1e-9).all()
+    assert (mean(free) >= mean(two) - 1e-9).all()
+
+    # a missed year neither counts nor breaks the run
+    gap = ca.Span(span.pids, span.n * [1, 0, 1], span.m * [1, 0, 1], span.index)
+    assert ((ca.row_span(gap, parts, years=2).n > 0) == [True, False, True]).all()
 
     # someone worse than a replacement in every season still gets a real stretch
     poor = parts.copy()
     poor[..., :2] = -9
-    low = ca.peak_span(pr, span, poor, years=2)
+    low = ca.row_span(span, poor, years=2)
     assert (2 * (low.n + low.m).sum(1) >= (two.n + two.m).sum(1)).all()
     assert ((low.n + low.m).sum(1) > 0).all()
 

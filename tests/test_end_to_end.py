@@ -138,7 +138,7 @@ def test_whole_pipeline(league, capsys):
     assert best["player"] in capsys.readouterr().out
     assert run(root, "top", "-n", "3", "--games", "both", "--lower-bound", "10") == 0
     assert "10% lower bound" in capsys.readouterr().out
-    for rank in ("average", "peak", "best", "wins"):
+    for rank in ("average", "peak", "row", "any", "wins"):
         assert run(root, "careers", "-n", "3", "--rank", rank, "--min-poss", "0",
                    "--lower-bound", "10") == 0
         assert "best 5, any years" in capsys.readouterr().out

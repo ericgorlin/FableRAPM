@@ -153,16 +153,18 @@ function columns(){
  const s=view(),m=mode(),w=wt(),low=sure()?`${Math.round(100-100*sure())}% low`:'',B=l=>low?`${l}, ${low}`:l,c=[],add=(id,label,get,show,cls='',tip='',rate)=>c.push({id,label,get,show:show||(i=>sg(get(i))),cls,tip,rate});
  const rating=(id,label,f,cls,tip,err,whole)=>add(id,B(label),(i,c)=>at(f(i,c)),i=>{const x=f(i),n=whole?num:sg;return n(at(x))+(err?`<small> ± ${whole?num(x[1]):x[1].toFixed(1)}</small>`:'')},cls,tip,1);
  add('player','Player',i=>P0[who(i)],null,'l p');
- if(s==='career'){const a=C.spans[0],h=C.spans[1],g=(j,k,w)=>(i,c)=>career(j,i,k,w,c);
+ if(s==='career'){const a=C.spans[0],top1=C.spans[1],h=C.spans[2],g=(j,k,w)=>(i,c)=>career(j,i,k,w,c);
   add('team','Team',i=>C.t[i],i=>`<span title="${esc(C.ts[i])}">${esc(C.t[i])}</span>`,'l s','the one he played most for. The team filter finds everyone who ever played there, but rates the whole career.');
   add('years','Years',i=>a.a[i]*100+a.b[i],i=>(C.cut[i]?'… ':'')+span(a.a[i],a.b[i]),'l s',`… means his career began before ${D.seasons[0]}. Those years are not counted.`);
   rating('wins','Wins added',(i,c)=>wins(i,'t',c),'big',`what his whole career was worth: wins compared with giving his minutes to the ninth or tenth man of an average team. ${{r:'Regular season only',b:'Regular season plus playoffs, every win equal',p:'Playoffs only'}[m]}.`,1,1);
   rating('t','Average',g(0,'t',w),'big','points per 100 possessions better than an average player of the time, over every possession he played.',1);
   rating('o','Offence',g(0,'o',w),'');rating('d','Defence',g(0,'d',w),'');
   if(m==='b'){rating('reg','Regular season',g(0,'t',0),'s');rating('po','Playoffs',g(0,'t',1),'s','his playoff level. For someone who never got there, what we would expect.')}
-  rating('peak',`Best ${C.peakYears} in a row`,g(1,'t',w),'','his average over the five years in a row that were worth most in the regular season, counting how good he was and how much he played.',1);
+  rating('peak','Peak',g(1,'t',w),'',`his level at his best point${code>>1&1?'. Every season is rated with the years around it in mind, so one lucky season does not make a peak':', going by one season alone, luck included'}. Seasons with under half the playing time of his busiest are left out.`,1);
+  add('peakyear','When',i=>top1.a[i],i=>D.seasons[top1.a[i]],'l s');
+  rating('row5',`Best ${C.peakYears} in a row`,g(2,'t',w),'','his highest average over five regular seasons in a row. Years he missed are skipped.',1);
   add('when','Years',i=>h.a[i]*100+h.b[i],i=>span(h.a[i],h.b[i]),'l s');
-  rating('best5',`Best ${C.peakYears}, any years`,g(2,'t',w),'','the same for his five most valuable seasons wherever they fall. A little flattering, because picking the high points also picks some good luck.',1);
+  rating('any5',`Best ${C.peakYears}, any years`,g(3,'t',w),'','his five highest-rated seasons wherever they fall, with the same playing-time rule as the peak.',1);
   add('which','Which',i=>C.which[i][0],i=>runs(C.which[i]),'l s');
   if(m!=='p')add('n','Regular possessions',i=>a.n[i],i=>num(a.n[i]),'s');
   if(m!=='r')add('m','Playoff possessions',i=>a.m[i],i=>num(a.m[i]),'s');

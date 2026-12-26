@@ -21,8 +21,8 @@ import numpy as np
 
 from .boxprior import CARRY
 from .careers import (
-    MIN_CAREER, PEAK_YEARS, POINTS_PER_WIN, REPLACEMENT, best_span, career_variances,
-    combine_seasons, peak_span, possessions, season_parts,
+    MIN_CAREER, PEAK_YEARS, POINTS_PER_WIN, REPLACEMENT, all_spans, career_variances,
+    combine_seasons, possessions, season_parts,
 )
 from .config import season_end_year
 from .evaluate import OVERLAP, PLAYOFF_LIFT, Prepared, fit_model, playoff_ratings, uncertainty
@@ -98,7 +98,7 @@ def build_data(data_dir: Path, version: Version, settings_wanted=None) -> dict:
             spread[source] = np.round(100 * doubt).astype(int).tolist()
         parts = season_parts(pr, f, span)
         if spans is None:
-            spans = [span, peak_span(pr, span, parts), best_span(pr, span, parts)]
+            spans = all_spans(span, parts)
         if usual:
             career_spread[source] = [np.round(1000 * v[:, :, at_c]).astype(int).tolist()
                                      for v in career_variances(pr, f, spans)]
@@ -165,8 +165,8 @@ def build_data(data_dir: Path, version: Version, settings_wanted=None) -> dict:
             "t": teams["team"].reindex(listed).tolist(),
             "ts": teams["teams"].reindex(listed).tolist(),
             "cut": [int(began.get(int(p), 9999) < first_year) for p in listed],
-            "spans": [years(sp) for sp in spans],    # career, best five in a row, best five
-            "which": [np.flatnonzero(x).tolist() for x in (spans[2].n + spans[2].m > 0)[at_c]],
+            "spans": [years(sp) for sp in spans],    # see careers.SPANS
+            "which": [np.flatnonzero(x).tolist() for x in (spans[3].n + spans[3].m > 0)[at_c]],
             "var": [career_spread[i] for i in range(4)],         # [source][span], x 1000
             "settings": career_settings,                         # [code][span][o, d, po, pd]
             "minPoss": MIN_CAREER, "peakYears": PEAK_YEARS,

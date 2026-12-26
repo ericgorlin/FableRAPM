@@ -104,8 +104,9 @@ season:
 | `points_added` | rating times possessions played |
 
 `careers_tracking.csv` and `careers_box.csv` hold one row per player and `span`:
-`career` is everything he played in that version, `peak` his best five years in
-a row, `best` his best five seasons wherever they fall. The rating columns are the same, as possession-weighted averages. Wins
+`career` is everything he played in that version, `peak` his single best
+season, `row` his best five years in a row, `any` his five best seasons
+wherever they fall. The rating columns are the same, as possession-weighted averages. Wins
 added are worked out from them (`careers.wins`).
 
 `data/results/model_*.json` have the learned settings and box-score weights.
