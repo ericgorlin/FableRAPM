@@ -105,21 +105,23 @@ def test_table_wins_and_peak(fitted):
     one = ca.best_span(span, parts, years=1)
     assert ((one.n + one.m > 0).sum(1) == 1).all()
 
-    # any years: at least as good as the same number in a row
+    # any years: the highest-rated ones; a year he (mostly) missed is skipped
     free = ca.best_span(span, parts, years=2)
-    assert ((free.n + free.m > 0).sum(1) <= 2).all()
+    assert ((free.n > 0).sum(1) == 2).all()
+    rating = parts[..., 0] + parts[..., 1]
+    mean = lambda sp: ((sp.n + sp.m) * rating).sum(1) / (sp.n + sp.m).sum(1)
     assert (mean(free) >= mean(two) - 1e-9).all()
+    for sat_out in (0, 0.01):
+        few = ca.Span(span.pids, span.n * [1, sat_out, 1], span.m * [1, sat_out, 1], span.index)
+        for pick in (ca.row_span, ca.best_span):
+            assert ((pick(few, parts, years=2).n > 0) == [True, False, True]).all()
+            assert ((pick(few, parts, years=5).n > 0) == [True, False, True]).all()
 
-    # a missed year neither counts nor breaks the run
-    gap = ca.Span(span.pids, span.n * [1, 0, 1], span.m * [1, 0, 1], span.index)
-    assert ((ca.row_span(gap, parts, years=2).n > 0) == [True, False, True]).all()
-
-    # someone worse than a replacement in every season still gets a real stretch
-    poor = parts.copy()
-    poor[..., :2] = -9
-    low = ca.row_span(span, poor, years=2)
-    assert (2 * (low.n + low.m).sum(1) >= (two.n + two.m).sum(1)).all()
-    assert ((low.n + low.m).sum(1) > 0).all()
+    # a season short for the whole league is not held against him
+    lockout = ca.Span(span.pids, span.n * [1, 0.4, 1], span.m, span.index)
+    assert not (ca.best_span(lockout, parts, years=5).n[:, 1] > 0).any()
+    lockout.full = np.array([1, 0.4, 1])
+    assert (ca.best_span(lockout, parts, years=5).n[:, 1] > 0).mean() > 0.9
 
     ids = span.pids
     names = {int(p): f"P{p}" for p in ids}

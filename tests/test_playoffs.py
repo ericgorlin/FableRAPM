@@ -46,6 +46,7 @@ def fake_season(rng, name, skill, widen, n_games=160, per=160):
         season=name, pids=np.r_[pids, -pids[act]], n_real=p, twin=twin, off=off, deff=deff, y=y,
         fixed=fixed_effects(home, po, zero, zero + 1, zero), fold=fold[game], game=game,
         games=pd.DataFrame({"game_id": [str(g) for g in range(n_games)], "phase": phase,
+                            "home": np.arange(n_games) % 4,
                             "fold": fold}),
         home_off=home, margin=zero, period=zero.astype(int), start_sec=zero,
         off_team=zero.astype(int), box=box,

@@ -47,6 +47,7 @@ class Span:
     n: np.ndarray            # (players, seasons) regular-season possessions
     m: np.ndarray            # playoff possessions
     index: list[np.ndarray]  # per season: column of each real player here, in pids order
+    full: np.ndarray | float = 1.0      # (seasons,) possessions of a man who never sits
 
     def weights(self) -> tuple[np.ndarray, np.ndarray]:
         """Regular and playoff weights, each summing to one.
@@ -68,7 +69,11 @@ def possessions(pr: Prepared) -> Span:
                               + np.bincount(s.deff[rows].ravel(), minlength=s.n_real)) / 2
         n[at, t], m[at, t] = count(~s.playoffs), count(s.playoffs)
         index.append(at)
-    return Span(pids, n, m, index)
+    # lockout and pandemic seasons were short for everybody; one still being
+    # played is just short
+    full = np.array([(~s.playoffs).sum() / s.games["home"].nunique() for s in pr.seasons])
+    done = np.array([s.playoffs.any() for s in pr.seasons])
+    return Span(pids, n, m, index, np.where(done, full, full.max()))
 
 
 def season_parts(pr: Prepared, f: Fit, span: Span) -> np.ndarray:
@@ -85,43 +90,51 @@ def season_parts(pr: Prepared, f: Fit, span: Span) -> np.ndarray:
     return out
 
 
-def row_span(span: Span, parts: np.ndarray, years: int = PEAK_YEARS) -> Span:
-    """Each player's highest-rated ``years`` seasons in a row, skipping years he
-    missed. The stretch must hold at least half the minutes of his busiest one.
+def _real_seasons(span: Span, parts: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Which seasons can be somebody's best, and how good each one was.
+
+    Those with at least half the playing time of his busiest, as a share of that
+    year's regular-season schedule: a five-game season is a missed season, a
+    lockout season is not. Ratings are already shrunk and tied to the years around
+    them, so the highest ones are a fair estimate of his best level, not a list
+    of his luckiest seasons.
     """
-    played = span.n + span.m
-    points = played * (parts[:, :, 0] + parts[:, :, 1])
-    chosen = np.zeros(played.shape, bool)
-    for j in range(len(played)):
-        seasons = np.flatnonzero(played[j])
-        runs = [seasons[k:k + years] for k in range(max(1, len(seasons) - years + 1))]
-        minutes = np.array([played[j, r].sum() for r in runs])
-        mean = np.array([points[j, r].sum() for r in runs]) / minutes
-        chosen[j, runs[np.where(minutes >= minutes.max() / 2, mean, -np.inf).argmax()]] = True
-    return Span(span.pids, span.n * chosen, span.m * chosen, span.index)
+    share = span.n / span.full
+    return (share >= share.max(1, keepdims=True) / 2) & (span.n + span.m > 0), parts[:, :, 0] + parts[:, :, 1]
+
+
+def _only(span: Span, chosen: np.ndarray) -> Span:
+    return Span(span.pids, span.n * chosen, span.m * chosen, span.index, span.full)
 
 
 def best_span(span: Span, parts: np.ndarray, years: int = PEAK_YEARS) -> Span:
-    """Each player's ``years`` highest-rated regular seasons, wherever they fall.
-
-    Only seasons with at least half the minutes of his busiest one compete;
-    shorter ones fill up the number, best first, if there are not enough. If the
-    best stretch in a row still averages more, that is the answer. Ratings
-    are already shrunk and tied to the years around them, so the highest ones are
-    a fair estimate of his peak, not a list of his luckiest seasons.
-    """
-    played = span.n + span.m
-    rating = parts[:, :, 0] + parts[:, :, 1]
-    rating = np.where(played >= played.max(1, keepdims=True) / 2, rating, rating - 1e6)
-    rating = np.where(played > 0, rating, -np.inf)
-    rank = np.argsort(np.argsort(-rating, axis=1, kind="stable"), axis=1)
-    chosen = (rank < years) & (played > 0)
+    """Each player's ``years`` highest-rated regular seasons, wherever they
+    fall, or all his real seasons if he has fewer. (Averages are weighted by
+    playing time, so now and then the best stretch in a row still comes out a
+    hair better. Then that is the answer here too.)"""
+    real, rating = _real_seasons(span, parts)
+    order = np.where(real, rating, -np.inf)
+    rank = np.argsort(np.argsort(-order, axis=1, kind="stable"), axis=1)
+    chosen = (rank < years) & real
     row = row_span(span, parts, years)
+    mean = lambda pick: (np.sum((span.n + span.m) * pick * rating, 1)
+                         / np.sum((span.n + span.m) * pick, 1))
     in_row = row.n + row.m > 0
-    mean = lambda c: ((played * c * (parts[:, :, 0] + parts[:, :, 1])).sum(1)
-                      / np.maximum((played * c).sum(1), 1e-9))
-    chosen = np.where((mean(in_row) > mean(chosen))[:, None], in_row, chosen)
-    return Span(span.pids, span.n * chosen, span.m * chosen, span.index)
+    return _only(span, np.where((mean(in_row) > mean(chosen))[:, None], in_row, chosen))
+
+
+def row_span(span: Span, parts: np.ndarray, years: int = PEAK_YEARS) -> Span:
+    """Each player's highest-rated ``years`` real seasons in a row. Seasons he
+    missed, or mostly missed, are skipped."""
+    real, rating = _real_seasons(span, parts)
+    played = span.n + span.m
+    chosen = np.zeros(real.shape, bool)
+    for j in range(len(real)):
+        seasons = np.flatnonzero(real[j])
+        runs = [seasons[k:k + years] for k in range(max(1, len(seasons) - years + 1))]
+        mean = [np.average(rating[j, r], weights=played[j, r]) for r in runs]
+        chosen[j, runs[int(np.argmax(mean))]] = True
+    return _only(span, chosen)
 
 
 def all_spans(span: Span, parts: np.ndarray) -> list[Span]:
