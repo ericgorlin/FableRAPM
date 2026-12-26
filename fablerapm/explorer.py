@@ -21,8 +21,8 @@ import numpy as np
 
 from .boxprior import CARRY
 from .careers import (
-    MIN_CAREER, MIN_SEASON, PEAK_YEARS, POINTS_PER_WIN, REPLACEMENT, all_spans, career_variances,
-    combine_seasons, possessions, season_parts,
+    FULL_NAMES, MIN_CAREER, MIN_SEASON, PEAK_YEARS, POINTS_PER_WIN, REPLACEMENT, all_spans,
+    career_variances, combine_seasons, possessions, season_parts,
 )
 from .config import season_end_year
 from .evaluate import OVERLAP, PLAYOFF_LIFT, Prepared, fit_model, playoff_ratings, uncertainty
@@ -124,6 +124,7 @@ def build_data(data_dir: Path, version: Version, settings_wanted=None) -> dict:
 
     findings = json.loads(
         resources.files(__package__).joinpath("findings.json").read_text(encoding="utf-8"))
+    whole = every.groupby("player_id")[FULL_NAMES].sum().reindex(listed)
     began, teams = debuts(data_dir), main_teams(every).set_index("player_id")
     first_year = season_end_year(seasons[0])
 
@@ -155,6 +156,9 @@ def build_data(data_dir: Path, version: Version, settings_wanted=None) -> dict:
             # playoff result against expectation, and its standard error
             "x": (10 * r["playoff_result"].fillna(0)).round().astype(int).tolist(),
             "xe": (10 * r["playoff_result_se"].fillna(0)).round().astype(int).tolist(),
+            # games he finished, and the possessions in them: [regular, playoffs]
+            "g": [r[c].astype(int).tolist() for c in ("full_games", "full_playoff_games")],
+            "gn": [(2 * r[c]).astype(int).tolist() for c in ("full_poss", "full_playoff_poss")],
             "best": (1000 * r["p_best"]).round().astype(int).tolist(),
         },
         # [source][offence, defence, total][regular, covariance, playoff part]
@@ -162,6 +166,8 @@ def build_data(data_dir: Path, version: Version, settings_wanted=None) -> dict:
         "minPlayoff": MIN_PLAYOFF_POSS,
         "careers": {
             "p": [pid_ix[int(p)] for p in listed],
+            "g": [whole[c].astype(int).tolist() for c in ("full_games", "full_playoff_games")],
+            "gn": [(2 * whole[c]).astype(int).tolist() for c in ("full_poss", "full_playoff_poss")],
             "t": teams["team"].reindex(listed).tolist(),
             "ts": teams["teams"].reindex(listed).tolist(),
             "cut": [int(began.get(int(p), 9999) < first_year) for p in listed],

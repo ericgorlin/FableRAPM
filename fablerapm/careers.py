@@ -25,6 +25,7 @@ import numpy as np
 import pandas as pd
 
 from .config import season_end_year
+from .dataset import Season
 from .evaluate import PLAYOFF_SCALE, PLAYOFF_LIFT, PLAYOFF_LIFT_SE, Prepared, playoff_ratings
 from .model import Fit
 
@@ -38,6 +39,8 @@ MIN_SEASON = 1000           # possessions, for a season to count towards somebod
 SPANS = ("career", "peak", "row", "any")
 MIN_CAREER = 5000           # possessions, to be listed
 METRICS = ("orapm", "drapm", "rapm")
+FULL_COLUMNS = ["games", "poss", "po_games", "po_poss", "left_early"]     # of full_games
+FULL_NAMES = ["full_games", "full_poss", "full_playoff_games", "full_playoff_poss", "left_early"]
 
 
 @dataclass
@@ -221,6 +224,37 @@ def career_variances(pr: Prepared, f: Fit, spans: list[Span]) -> list[np.ndarray
     return result
 
 
+def full_games(s: Season) -> pd.DataFrame:
+    """Games and possessions per real player, without games he left early.
+
+    The feeds do not say why somebody left, so this goes by what an injury
+    looks like: a regular (20 minutes or so a night) who was gone before the
+    fourth quarter, never came back, and had played under half his usual
+    possessions. A few ejections and benchings will be in there too. Blowouts
+    are not: resting the fourth quarter still leaves well over half.
+
+    Columns: games, poss (regular season), po_games, po_poss, left_early.
+    """
+    n = s.n_real
+    key = np.concatenate([(s.game[:, None] * n + side).ravel() for side in (s.off, s.deff)])
+    row = np.tile(np.repeat(np.arange(s.n), 5), 2)
+    seen, at = np.unique(key, return_inverse=True)
+    poss = np.bincount(at) / 2
+    last = np.zeros(len(seen), int)
+    np.maximum.at(last, at, row)
+    g = pd.DataFrame({"game": seen // n, "j": seen % n, "poss": poss, "period": s.period[last]})
+    each = g.groupby("j")["poss"]
+    usual, count = each.transform("median"), each.transform("size")
+    gone = ((g["poss"] < 0.5 * usual) & (g["period"] <= 3) & (usual >= 40) & (count >= 10))
+    playoffs = (s.games["phase"] == "playoffs").to_numpy()[g["game"]]
+    out = pd.DataFrame(index=np.arange(n))
+    for name, pick in (("", ~playoffs), ("po_", playoffs)):
+        kept = g[pick & ~gone].groupby("j")["poss"]
+        out[name + "games"], out[name + "poss"] = kept.size(), kept.sum()
+    out["left_early"] = gone.groupby(g["j"]).sum()
+    return out.fillna(0)
+
+
 def total_weights(n, m, games: str) -> tuple[np.ndarray, np.ndarray]:
     """Wins above replacement = a * regular rating + b * playoff difference + const."""
     unit = 1 / (100 * POINTS_PER_WIN)
@@ -260,12 +294,27 @@ def career_table(pr: Prepared, f: Fit, names: dict[int, str], began: dict[int, i
             out[f"playoff_{name}_cov"] = V[i, 0] + V[i, 1]
         frames.append(out[sp.n.sum(1) + sp.m.sum(1) > 0])
     out = pd.concat(frames, ignore_index=True)
+    full = np.zeros((len(span.pids), 5))
+    for t, s in enumerate(pr.seasons):
+        full[span.index[t]] += full_games(s)[FULL_COLUMNS].to_numpy()
+    full = pd.DataFrame(full, columns=FULL_NAMES)
+    out = out.merge(full.assign(player_id=span.pids), on="player_id", how="left")
     return out.merge(teams, on="player_id", how="left")
 
 
-def wins(c: pd.DataFrame, games: str = "both") -> pd.DataFrame:
-    """Career wins above replacement, as orapm/drapm/rapm columns with sds."""
-    a, b = total_weights(c["poss"], c["playoff_poss"], games)
+def wins(c: pd.DataFrame, games: str = "both", per_game: bool = False) -> pd.DataFrame:
+    """Wins above replacement, as orapm/drapm/rapm columns with sds.
+
+    Works on careers and on single seasons. ``per_game`` averages over the
+    games he finished (``full_*`` columns, from ``full_games``).
+    """
+    pre = "full_" if per_game else ""
+    a, b = total_weights(c[pre + "poss"], c[pre + "playoff_poss"], games)
+    if per_game:
+        count = {"regular": c["full_games"], "playoffs": c["full_playoff_games"],
+                 "both": c["full_games"] + c["full_playoff_games"]}[games]
+        count = count.where(count > 0)
+        a, b = a / count, b / count
     out = c.copy()
     for i, name in enumerate(METRICS):
         reg, dif = c[name], c[f"playoff_{name}"] - c[name]

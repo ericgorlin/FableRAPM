@@ -145,7 +145,8 @@ def cmd_fit(a) -> int:
 def _leaders(r: pd.DataFrame, n: int, min_poss: float | None = None, by: str = "rapm",
              games: str = "regular", weight: float = 0.5, sure: float | None = None,
              ) -> pd.DataFrame:
-    from .ratings import mixed
+    from .ratings import mixed, season_wins
+    total, each = (season_wins(r, games, x)["rapm"] for x in (False, True))
     playoff_poss = (r["playoff_off_poss"] + r["playoff_def_poss"]) / 2
     poss = (r["off_poss"] + r["def_poss"]) / 2
     if games == "playoffs":         # only people who were actually there
@@ -157,11 +158,16 @@ def _leaders(r: pd.DataFrame, n: int, min_poss: float | None = None, by: str = "
         keep = poss >= (min_poss if min_poss is not None else 0.35 * most)
     r = mixed(r, {"regular": 0.0, "both": weight, "playoffs": 1.0}[games], sure)
     r = r.assign(poss=(poss - playoff_poss).astype(int), po=playoff_poss.astype(int))[keep]
-    r = r.sort_values(f"{by}_floor" if sure else by, ascending=False).head(n)
+    order = {"wins": total, "per-game": each}.get(by)
+    if order is not None:
+        r = r.loc[order[r.index].sort_values(ascending=False).index].head(n)
+    else:
+        r = r.sort_values(f"{by}_floor" if sure else by, ascending=False).head(n)
     out = r[["player", "team", "season", "orapm", "drapm", "rapm", "rapm_sd"]].copy()
     out.insert(0, "#", range(1, len(out) + 1))
     if sure:
         out[f"{by}_floor"] = r[f"{by}_floor"]
+    out["wins"], out["per game"] = total[r.index], each[r.index].map("{:.2f}".format)
     out["poss"], out["playoff poss"] = r["poss"], r["po"]
     if games == "playoffs":
         out["regular"] = r["rapm"] - r["playoff_record"] - r["playoff_lift"]
@@ -183,11 +189,15 @@ def cmd_top(a) -> int:
         by = r[r["season"] == season]
         if by.empty:
             raise SystemExit(f"No ratings for {season}")
-    col = {"total": "rapm", "off": "orapm", "def": "drapm"}[a.by]
+    col = {"total": "rapm", "off": "orapm", "def": "drapm"}.get(a.by, a.by)
+    if col == a.by and a.lower_bound:
+        raise SystemExit("--lower-bound goes with --by total, off or def")
     if a.games == "playoffs" and not (by["playoff_off_poss"] > 0).any():
         raise SystemExit("No playoffs have been played that season yet")
     _show(_leaders(by, a.n, a.min_poss, col, a.games, a.playoff_weight / 100,
                    1 - a.lower_bound / 100 if a.lower_bound else None))
+    print("\nwins: added over the ninth or tenth man of an average team. Per game leaves out\n"
+          "games he left early, usually hurt.")
     if a.games == "playoffs":
         print("\ntotal = regular season level + the usual playoff gain for someone that good + his own\n"
               "playoff record, this year's and others'.\n"
@@ -224,7 +234,9 @@ def cmd_careers(a) -> int:
         "best 5 in a row": pm(best, 1), "when": [f"{x[:4]}-{y[-2:]}" for x, y in
                                                zip(best["from"], best["to"])],
         "best 5, any years": pm(some, 1),
-        "wins": pm(won, 0), "poss": avg["poss"].astype(int),
+        "wins": pm(won, 0),
+        "per game": wins(every.loc[ids], a.games, per_game=True)["rapm"].map("{:.2f}".format),
+        "poss": avg["poss"].astype(int),
         "playoff poss": avg["playoff_poss"].astype(int)})
     if sure:
         out.insert(3, f"{a.lower_bound:g}% lower bound", views[a.rank].loc[ids, col])
@@ -356,7 +368,7 @@ def main(argv=None) -> int:
     top = add("top", cmd_top)
     top.add_argument("season", nargs="?", default="latest", help="2015-16, latest, or ever")
     top.add_argument("-n", type=int, default=20)
-    top.add_argument("--by", choices=["total", "off", "def"], default="total")
+    top.add_argument("--by", choices=["total", "off", "def", "wins", "per-game"], default="total")
     top.add_argument("--games", choices=["regular", "both", "playoffs"], default="regular",
                      help="what to rate him on; playoffs lists only those who played in them")
     top.add_argument("--playoff-weight", type=float, default=50, metavar="PERCENT",

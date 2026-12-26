@@ -15,7 +15,7 @@ import pandas as pd
 
 from .boxprior import FEATURES, FIRST_FULL_TRACKING, read_bio, read_debuts, read_tracking
 from .build import is_built, load_names
-from .careers import career_table
+from .careers import FULL_COLUMNS, FULL_NAMES, career_table, full_games, wins
 from .config import FIRST_SEASON_END, season_end_year, season_str
 from .dataset import FIXED, N_FOLDS, Season, load_season
 from .evaluate import (
@@ -215,6 +215,7 @@ def table(pr: Prepared, f: Fit, names: dict[int, str], draws: int = 4000,
             if bo is not None else np.nan,
             "plain_orapm": raw_o, "plain_drapm": raw_d, "plain_rapm": raw_o + raw_d,
             "points_added": o * n_o / 100 + d * n_d / 100,
+            **dict(zip(FULL_NAMES, full_games(s)[FULL_COLUMNS].to_numpy().T)),
         }))
     return pd.concat(frames, ignore_index=True)
 
@@ -298,6 +299,13 @@ def mixed(r: pd.DataFrame, weight: float, sure: float | None = None) -> pd.DataF
         if sure is not None:
             out[f"{m}_floor"] = out[m] - NormalDist().inv_cdf(sure) * out[f"{m}_sd"]
     return out
+
+
+def season_wins(r: pd.DataFrame, games: str = "both", per_game: bool = False) -> pd.DataFrame:
+    """``careers.wins`` for the per-season table."""
+    playoffs = (r["playoff_off_poss"] + r["playoff_def_poss"]) / 2
+    return wins(r.assign(poss=(r["off_poss"] + r["def_poss"]) / 2 - playoffs,
+                         playoff_poss=playoffs), games, per_game)
 
 
 def load_careers(data_dir: Path, version: str = "tracking") -> pd.DataFrame:

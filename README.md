@@ -106,12 +106,15 @@ season:
 | `box_orapm`, `box_drapm` | the starting guess, before looking at lineups |
 | `plain_orapm`, `plain_drapm`, `plain_rapm` | ordinary single-season RAPM, for comparison |
 | `points_added` | rating times possessions played |
+| `full_games`, `full_poss`, `full_playoff_games`, `full_playoff_poss` | games he finished and the possessions in them, for wins per game |
+| `left_early` | games left out of those: a regular gone for good before the fourth quarter with under half his usual playing time, usually hurt |
 
 `careers_tracking.csv` and `careers_box.csv` hold one row per player and `span`:
 `career` is everything he played in that version, `peak` his single best
 season, `row` his best five years in a row, `any` his five best seasons
 wherever they fall. The rating columns are the same, as possession-weighted averages. Wins
-added are worked out from them (`careers.wins`).
+added, in total or per game, are worked out from them (`careers.wins`, and
+`ratings.season_wins` for single seasons).
 
 `data/results/model_*.json` have the learned settings and box-score weights.
 

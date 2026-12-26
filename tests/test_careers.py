@@ -134,3 +134,45 @@ def test_table_wins_and_peak(fitted):
     # cannot be less certain than fully linked parts, nor more than opposed ones
     assert (both["rapm_sd"] <= reg["rapm_sd"] + po["rapm_sd"] + 1e-9).all()
     assert (both["rapm_sd"] >= abs(reg["rapm_sd"] - po["rapm_sd"]) - 1e-9).all()
+
+
+def test_games_left_early_are_found():
+    """Twelve games of 200 possessions; player 0 is a regular who gets hurt in
+    game 3, sits out garbage time in game 5 and rests a quarter in game 7."""
+    from types import SimpleNamespace
+    per, games = 200, 12
+    game = np.repeat(np.arange(games), per)
+    clock = np.tile(np.arange(per), games)
+    off = np.tile([0, 1, 2, 3, 4], (per * games, 1))
+    deff = np.tile([5, 6, 7, 8, 9], (per * games, 1))
+    odd = clock % 2 == 1
+    off[odd], deff[odd] = deff[odd], off[odd].copy()
+    out = np.zeros(len(game), bool)
+    out |= (game == 3) & (clock > 40)                           # hurt in the first
+    out |= (game == 5) & (clock > 150)                          # a blowout
+    out |= (game == 7) & (clock > 50) & (clock < 170)           # long rest, came back
+    for side in (off, deff):
+        side[out[:, None] & (side == 0)] = 10                   # the substitute
+    s = SimpleNamespace(n=len(game), n_real=11, game=game, off=off, deff=deff,
+                        period=1 + clock // 50,
+                        games=pd.DataFrame({"phase": ["regular"] * 10 + ["playoffs"] * 2}))
+    g = ca.full_games(s)
+    assert g.loc[0, ["games", "po_games", "left_early"]].tolist() == [9, 2, 1]
+    assert 800 < g.loc[0, "poss"] < 860
+    assert g.loc[1:9, "left_early"].sum() == 0 and (g.loc[1:9, "games"] == 10).all()
+    assert g.loc[10, "left_early"] == 0                         # not a regular
+
+
+def test_wins_per_game():
+    c = pd.DataFrame({"poss": [3000.0], "playoff_poss": [600.0], "full_poss": [2900.0],
+                      "full_games": [50], "full_playoff_poss": [560.0], "full_playoff_games": [8],
+                      **{m: [v] for m, v in zip(ca.METRICS, (3.0, 1.0, 4.0))},
+                      **{f"playoff_{m}": [v] for m, v in zip(ca.METRICS, (4.0, 1.0, 5.0))},
+                      **{f"{p}{m}_sd": [1.0] for m in ca.METRICS for p in ("", "playoff_")},
+                      **{f"playoff_{m}_cov": [1.0] for m in ca.METRICS}})
+    get = lambda games, each: ca.wins(c, games, each)["rapm"].iloc[0]
+    assert get("regular", False) == pytest.approx(3000 * 6 / 3200)
+    assert get("both", False) == pytest.approx((3000 * 6 + 600 * 7) / 3200)
+    assert get("regular", True) == pytest.approx(2900 * 6 / 3200 / 50)
+    assert get("both", True) == pytest.approx((2900 * 6 + 560 * 7) / 3200 / 58)
+    assert ca.wins(c, "regular", True)["rapm_sd"].iloc[0] == pytest.approx(2900 / 3200 / 50)

@@ -133,7 +133,10 @@ const mix=(A,B,i,k,a,b,unit)=>{const reg=k==='o'?A[0][i]:k==='d'?A[1][i]:A[0][i]
  return[(a*reg+b*dif)/1000,Math.sqrt(Math.max(0,a*a*v[0][i]+2*a*b*v[1][i]+b*b*v[2][i])/unit)]};
 const season=(i,k,w,c=code)=>{const s=D.settings[c];return mix([s.o,s.d,s.po,s.pd],D.var[vr(c)],i,k,1,w,100)};
 const career=(j,i,k,w,c=code)=>mix(C.settings[c][j],C.var[vr(c)][j],i,k,1,w,1000);
-const wins=(i,k,c=code)=>{const u=1/(100*C.perWin),n=C.spans[0].n[i]*u,m=C.spans[0].m[i]*u,g=want,a=g==='r'?n:g==='p'?m:n+m,b=g==='r'?0:m,L=C.replacement,l=k==='o'?L[0]:k==='d'?L[1]:L[0]+L[1],[v,e]=mix(C.settings[c][0],C.var[vr(c)][0],i,k,a,b,1000);return[v-a*l,e]};
+const worth=(A,B,unit,i,k,n,m,games)=>{const u=1/(100*C.perWin*games),g=mode(),x=n*u,y=m*u,a=g==='r'?x:g==='p'?y:x+y,b=g==='r'?0:y,L=C.replacement,l=k==='o'?L[0]:k==='d'?L[1]:L[0]+L[1],[v,e]=mix(A,B,i,k,a,b,unit);return[v-a*l,e]};
+const played=(q,i)=>({r:q.g[0][i],p:q.g[1][i],b:q.g[0][i]+q.g[1][i]})[mode()];
+/* wins over a replacement; ``each``: per game he finished */
+const wins=(i,k,c=code,each)=>{const q=view()==='career'?C:R,h=q===C?C.spans[0]:R,s=D.settings[c],A=q===C?C.settings[c][0]:[s.o,s.d,s.po,s.pd],B=q===C?C.var[vr(c)][0]:D.var[vr(c)],n=played(q,i);return each?n?worth(A,B,q===C?1000:100,i,k,q.gn[0][i]/2,q.gn[1][i]/2,n):[0,0]:worth(A,B,q===C?1000:100,i,k,h.n[i],h.m[i],1)};
 const val=(i,k,c=code)=>season(i,k,wt(),c)[0],sdv=(i,k,c=code)=>season(i,k,wt(),c)[1];
 const at=([v,e])=>sure()?v-NQ[sure()]*e:v;   // the estimate, or its lower bound
 const boost=(i,c=code)=>D.settings[c].q[i]/1000;
@@ -153,11 +156,14 @@ function columns(){
  const s=view(),m=mode(),w=wt(),low=sure()?`${Math.round(100-100*sure())}% low`:'',B=l=>low?`${l}, ${low}`:l,c=[],add=(id,label,get,show,cls='',tip='',rate)=>c.push({id,label,get,show:show||(i=>sg(get(i))),cls,tip,rate});
  const rating=(id,label,f,cls,tip,err,whole)=>add(id,B(label),(i,c)=>at(f(i,c)),i=>{const x=f(i),n=whole?num:sg;return n(at(x))+(err?`<small> ± ${whole?num(x[1]):x[1].toFixed(1)}</small>`:'')},cls,tip,1);
  add('player','Player',i=>P0[who(i)],null,'l p');
+ const dig=(f,d)=>{const k=c.at(-1);k.show=i=>{const y=f(i);return`${at(y).toFixed(d).replace('-','−')}<small> ± ${y[1].toFixed(d)}</small>`}};
+ const winCols=(what,d)=>{const f=(i,c)=>wins(i,'t',c),e=(i,c)=>wins(i,'t',c,true);rating('wins','Wins added',f,d?'':'big',`what ${what} was worth: wins compared with giving his minutes to the ninth or tenth man of an average team. ${{r:'Regular season only',b:'Regular season plus playoffs, every win equal',p:'Playoffs only'}[m]}.`);dig(f,d);
+  rating('each','Wins per game',e,'',"the same per game he finished. Games he left early are not counted: those where a regular was gone for good before the fourth quarter, with under half his usual playing time. That is usually an injury.");dig(e,2);under(i=>num(played(s==='career'?C:R,i))+' games')};
  const under=f=>{const k=c.at(-1),show=k.show;k.show=i=>`${show(i)}<small class="yr">${f(i)}</small>`};
  if(s==='career'){const a=C.spans[0],top1=C.spans[1],h=C.spans[2],g=(j,k,w)=>(i,c)=>career(j,i,k,w,c);
   add('team','Team',i=>C.t[i],i=>`<span title="${esc(C.ts[i])}">${esc(C.t[i])}</span>`,'l s','the one he played most for. The team filter finds everyone who ever played there, but rates the whole career.');
   add('years','Years',i=>a.a[i]*100+a.b[i],i=>(C.cut[i]?'… ':'')+span(a.a[i],a.b[i]),'l s',`… means his career began before ${D.seasons[0]}. Those years are not counted.`);
-  rating('wins','Wins added',(i,c)=>wins(i,'t',c),'big',`what his whole career was worth: wins compared with giving his minutes to the ninth or tenth man of an average team. ${{r:'Regular season only',b:'Regular season plus playoffs, every win equal',p:'Playoffs only'}[m]}.`,1,1);
+  winCols('his whole career',0);
   rating('t','Average',g(0,'t',w),'big','points per 100 possessions better than an average player of the time, over every possession he played.',1);
   rating('peak','Peak',g(1,'t',w),'',`his level at his best point${code>>1&1?'. Every season is rated with the years around it in mind, so one lucky season does not make a peak':', going by one season alone, luck included'}. Seasons under ${num(D.minPoss)} possessions are too small a sample to count.`,1);
   under(i=>D.seasons[top1.a[i]]);
@@ -175,6 +181,7 @@ function columns(){
   if(s==='all')add('years','Season',i=>R.s[i],i=>D.seasons[R.s[i]],'l s');
   rating('t','Total',g('t',w),'big','points per 100 possessions better than an average player.',1);
   add('range','Range',i=>season(i,'t',w)[0],null,'l rngc');
+  winCols('his season',1);
   rating('o','Offence',g('o',w),'');rating('d','Defence',g('d',w),'');
   if(m==='b'){rating('reg','Regular season',g('t',0),'s');rating('po','Playoffs',g('t',1),'s','his playoff level. For someone who missed them, what we would expect.')}
   if(m==='p'){add('reg','Regular season',(i,c)=>season(i,'t',0,c)[0],null,'','his regular-season rating, where the total starts from.',1);

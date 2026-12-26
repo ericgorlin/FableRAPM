@@ -142,6 +142,9 @@ def test_whole_pipeline(league, capsys):
         assert run(root, "careers", "-n", "3", "--rank", rank, "--min-poss", "0",
                    "--lower-bound", "10") == 0
         assert "best 5, any years" in capsys.readouterr().out
+    for by in ("wins", "per-game"):
+        assert run(root, "top", "-n", "3", "--by", by) == 0
+        assert "per game" in capsys.readouterr().out
     with pytest.raises(SystemExit, match="No playoffs"):
         run(root, "top", "--games", "playoffs")
     assert run(root, "player", *best["player"].split()) == 0
@@ -248,7 +251,8 @@ def test_all_time_list_judges_playing_time_within_each_season():
             for suf in ("", "_sd")}
     base |= {f"playoff_{m}_cov": 1.0 for m in ("orapm", "drapm", "rapm")}
     base |= {"playoff_off_poss": 0, "playoff_def_poss": 0, "team": "X", "playoff_record": 0.0, "playoff_lift": 0.0,
-             "playoff_result": 0.0, "playoff_result_se": 1.0}
+             "playoff_result": 0.0, "playoff_result_se": 1.0, "full_poss": 100.0, "full_games": 2,
+             "full_playoff_poss": 0.0, "full_playoff_games": 0}
     rows = [("long", "2018-19", 8000), ("bench", "2018-19", 1000), ("short", "2019-20", 1500)]
     r = pd.DataFrame([{**base, "player": n, "season": s, "off_poss": p, "def_poss": p}
                       for n, s, p in rows])
