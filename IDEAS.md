@@ -20,7 +20,7 @@ standard errors is noise. Measured December 2026 on 1996-97 to 2025-26.
 | **Correcting for the score** | 363 ± 23 worse without it | Teams ease off with a lead. Also the main cure for underrated stars: a top-15 player comes out 0.64 points too low without it, 0.19 with it. (This counts better player ratings only, not what the score itself predicts.) |
 | **Forgiving three-point luck, defence only** | +79 ± 11 | Half of each three's luck is removed. Costs about 0.1 on how the top five are rated. |
 | **Overlap of high-usage scorers** | +39 ± 8 | Lineups full of shot-takers score less than the sum of their parts: -0.25 points per 100 per squared SD, 8 SE from zero. Simulated leagues with no overlap give +0.01 ± 0.01. Moves regulars by at most about 0.25. |
-| **A separate playoff rating** | star boost 1.5 ± 0.4 points | The ten best players gain 0.64 on offence and 0.86 on defence beyond their rating, fading out by the 30th. Measured on hidden playoff games; the same test finds only 0.2 in the regular season. Predicts playoffs a little better in seasons it was not measured on (+5.7 ± 3.8). |
+| **A separate playoff rating** | star boost 1.5 ± 0.4 points | The ten best players gain 0.64 on offence and 0.86 on defence beyond their rating, fading out by the 30th. Measured on hidden playoff games; the same test finds only 0.2 in the regular season. Predicts playoffs a little better in seasons it was not measured on (+5.7 ± 3.8). Worth re-checking as seasons are added: on 2016-17 onward alone it comes out at 0.8 ± 0.7, and the last four seasons each lean the other way (about ± 2 each). |
 | **His own playoff record** | +4 ± 2 on playoff games; +9 ± 5 with the star boost | Everyone gets a personal playoff adjustment, heavily shrunk. Individual "risers" are a much weaker signal than being a star. |
 | **Playoff-specific lead and home effects** | - | A ten-point lead costs 1.6 points per 100 in the playoffs against 2.5 in the regular season; home court is worth 5.0 against 3.7. |
 | **Tracking and hustle stats** | about +0.7% when forecasting | Deflections, contested shots, loose balls, charges, screens, drives, touches, passes, shots defended. Kept on a short leash: ten times less freedom than box stats. Deflections alone give nearly half the gain. |
@@ -100,6 +100,10 @@ The first version's README ended with this to-do list.
 
 ## Caveats worth remembering
 
+- **Error bars** were checked on about 20,000 hidden results from 2016-17 on: misses
+  were as wide as claimed (ratio 0.99), if anything a touch narrower.
+- **A player's playoff "team result"** belongs to all five players on the floor and is
+  mostly luck. It is shown to explain the rating, not as a rating.
 - The five prior settings, the overlap strength and the luck strength were set
   using all seasons, including the hidden games that score them. Relearning
   the settings without those games changed totals by about 1% in spot checks,

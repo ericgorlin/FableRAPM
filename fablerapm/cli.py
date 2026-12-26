@@ -148,9 +148,12 @@ def _leaders(r: pd.DataFrame, n: int, min_poss: float | None = None, by: str = "
     playoff_poss = (r["playoff_off_poss"] + r["playoff_def_poss"]) / 2
     poss = (r["off_poss"] + r["def_poss"]) / 2
     if games == "playoffs":         # only people who were actually there
-        keep = playoff_poss >= (min_poss if min_poss is not None else 250)
+        # lower early on, when nobody has played much yet
+        floor = np.minimum(250, 0.35 * playoff_poss.groupby(r["season"]).transform("max"))
+        keep = (playoff_poss >= (min_poss if min_poss is not None else floor)) & (playoff_poss > 0)
     else:
-        keep = poss >= (min_poss if min_poss is not None else 0.35 * poss.max())
+        most = poss.groupby(r["season"]).transform("max")      # seasons differ in length
+        keep = poss >= (min_poss if min_poss is not None else 0.35 * most)
     r = mixed(r, {"regular": 0.0, "both": weight, "playoffs": 1.0}[games], sure)
     r = r.assign(poss=(poss - playoff_poss).astype(int), po=playoff_poss.astype(int))[keep]
     r = r.sort_values(f"{by}_floor" if sure else by, ascending=False).head(n)
@@ -161,7 +164,7 @@ def _leaders(r: pd.DataFrame, n: int, min_poss: float | None = None, by: str = "
     out["poss"], out["playoff poss"] = r["poss"], r["po"]
     if games == "playoffs":
         out["expected"] = r["rapm"] - r["playoff_record"]
-        out["result vs that"] = [f"{x:+.1f} +/- {e:.1f}" for x, e in
+        out["team result"] = [f"{x:+.1f} +/- {e:.1f}" for x, e in
                                  zip(r["playoff_result"], r["playoff_result_se"])]
         out["moves him"] = r["playoff_record"].map("{:+.1f}".format)
     return out.rename(columns={"orapm": "off", "drapm": "def", "rapm": "total",
@@ -185,7 +188,8 @@ def cmd_top(a) -> int:
                    a.sure / 100 if a.sure else None))
     if a.games == "playoffs":
         print("\nexpected: regular-season level plus the usual playoff gain for a star.\n"
-              "result vs that: what actually happened with him on the floor, mostly luck.\n"
+              "team result: how much better or worse than expected his team did with him on\n"
+              "the floor, per 100 possessions. Mostly luck.\n"
               "moves him: how far that, and his other years' playoffs, change his rating.")
     return 0
 

@@ -92,7 +92,7 @@ season:
 | `p_best` | chance he was the league's best that season, among regulars |
 | `playoff_orapm`, `playoff_drapm`, `playoff_rapm` and their `_sd` | his level in the playoffs. Not playoff results alone: what we would expect of him there, moved by how he has done |
 | `star_boost`, `playoff_record` | the two parts of that: the usual gain for a star, and his own playoff results |
-| `playoff_result`, `playoff_result_se` | what actually happened with him on the floor in the playoffs, against expectation. Mostly luck, as the error shows |
+| `playoff_result`, `playoff_result_se` | how much better or worse than expected his team did with him on the floor in the playoffs. Mostly luck, as the error shows |
 | `playoff_..._cov` | how much error the regular and playoff ratings share, for putting a ± on a mix of the two |
 | `playoff_off_poss`, `playoff_def_poss` | playoff possessions that season (also included in `off_poss`, `def_poss`) |
 | `box_orapm`, `box_drapm` | the starting guess, before looking at lineups |
