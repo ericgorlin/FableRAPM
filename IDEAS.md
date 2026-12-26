@@ -45,6 +45,8 @@ standard errors is noise. Measured December 2026 on 1996-97 to 2025-26.
 | **One aging curve for everybody, in the ratings** | Removed. It predicted hidden games of 2016-17 on barely better (13 ± 7 of 3,875) while marking down everyone under 22 and everyone over 37, by about 0.6 on average and up to 1.6. Each player's own box scores and lineup results trace his career instead. |
 | **Personal aging curves** | A small personal trend helps by +13 ± 4, about 0.1%, at four times the cost; a larger one hurts (-43 ± 17). Letting skill move faster when young: +6 ± 2. When old: +1 ± 1. A box score already traces a career, so little is left to explain. |
 | **One number per career** | The box score does all the year-to-year work and lineups add a single constant for the whole career. Fits worse than letting that part drift: log-likelihood -91 with neighbouring seasons' box scores blended in, -255 with each season's alone. Close, but players change in ways a box score misses. A constant plus drift is untested. |
+| **Player form within a season** | Letting every player's level move between tenths of the season helps on hidden games of the same season (+47 ± 8 on offence, +26 ± 7 on defence), but looking only backwards it barely predicts his next tenth (+3.5 ± 1.7 at the best of nine settings) and not the rest of the season (-2 ± 2). Mostly his team's form, see below. |
+| **Team form within a season** | It is teams that run hot and cold: one effect per team, side and tenth of the season beats one per player (+53 ± 10 on offence, +49 ± 9 on defence, 600 numbers a season instead of thousands). It lasts a little: looking only backwards, +7.7 ± 2.8 on the next tenth. But it does not make players better rated: re-rating them with team form removed changes hidden games by +6 ± 5 and next-season forecasts by 0 ± 4. So it is not in the ratings. Probably also what looked like pair chemistry. |
 | **Reining in extreme stats** | The worry: nobody else has Wembanyama's stat line, so a straight-line formula may overshoot. Cutting every rate off at 3, 2.5 or 2 SD makes hidden games worse (-5 ± 3, -14 ± 5, -31 ± 7): extreme stats earn their credit. Capping only the bonus for very high usage gains +3 ± 2 to +5 ± 4, within noise; dropping it costs -10 ± 5. Left alone. |
 | **Pair chemistry** | Rate individuals first, then give every pair of teammates its own effect. Within a season it helps on hidden games (+21 ± 6 of 3,863 on offence, nothing on defence). But it does not last: last season's pair effects do not predict this season's at all (-4 ± 4), and carrying them over adds nothing (+0.6 ± 1.6), across about 700 pairs a season. So it is something about that season, not two players who bring out the best in each other. |
 | **Looser shrinkage for stars** (Student-t prior) | +10 ± 3 overall and +0.7 ± 0.8 for top-five stars. Real but too small to justify. Code kept in `model.star_scales`. |
@@ -81,7 +83,8 @@ Roughly in order of how promising they look.
 5. **Shot quality allowed and matchup data.** The tracking stats in use are
    volumes; who guarded whom, and how good the shots were, is untouched.
 6. **Rest, travel and altitude.** Needs game dates joined on.
-7. **Drift within a season**, so a February rating is not a season average.
+7. **Predicting tonight's game** from ratings plus team form, which does carry over
+   for about eight games.
 8. **Role-aware overlap**, such as two rim-bound big men.
 9. **College and overseas numbers** for rookies.
 
