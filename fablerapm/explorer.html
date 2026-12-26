@@ -160,7 +160,7 @@ function columns(){
   rating('t','Average',g(0,'t',w),'big','points per 100 possessions better than an average player of the time, over every possession he played.',1);
   rating('o','Offence',g(0,'o',w),'');rating('d','Defence',g(0,'d',w),'');
   if(m==='b'){rating('reg','Regular season',g(0,'t',0),'s');rating('po','Playoffs',g(0,'t',1),'s','his playoff level. For someone who never got there, what we would expect.')}
-  rating('peak','Peak',g(1,'t',w),'',`his level at his best point${code>>1&1?'. Every season is rated with the years around it in mind, so one lucky season does not make a peak':', going by one season alone, luck included'}. Seasons in which he played under half as much as in his busiest are left out, allowing for lockout years, and so is one still being played until he has played enough.`,1);
+  rating('peak','Peak',g(1,'t',w),'',`his level at his best point${code>>1&1?'. Every season is rated with the years around it in mind, so one lucky season does not make a peak':', going by one season alone, luck included'}. Seasons under ${num(D.minPoss)} possessions are too small a sample to count.`,1);
   add('peakyear','When',i=>top1.a[i],i=>D.seasons[top1.a[i]],'l s');
   rating('row5',`Best ${C.peakYears} in a row`,g(2,'t',w),'','his highest average over five regular seasons in a row. Short seasons are skipped, by the same rule as the peak.',1);
   add('when','Years',i=>h.a[i]*100+h.b[i],i=>span(h.a[i],h.b[i]),'l s');

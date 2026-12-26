@@ -111,17 +111,14 @@ def test_table_wins_and_peak(fitted):
     rating = parts[..., 0] + parts[..., 1]
     mean = lambda sp: ((sp.n + sp.m) * rating).sum(1) / (sp.n + sp.m).sum(1)
     assert (mean(free) >= mean(two) - 1e-9).all()
-    for sat_out in (0, 0.01):
-        few = ca.Span(span.pids, span.n * [1, sat_out, 1], span.m * [1, sat_out, 1], span.index)
+    big = ca.Span(span.pids, span.n * 0 + 4000, span.m * 0, span.index)
+    for sat_out in (0, 999 / 4000):
+        few = ca.Span(big.pids, big.n * [1, sat_out, 1], big.m, big.index)
         for pick in (ca.row_span, ca.best_span):
-            assert ((pick(few, parts, years=2).n > 0) == [True, False, True]).all()
-            assert ((pick(few, parts, years=5).n > 0) == [True, False, True]).all()
-
-    # a season short for the whole league is not held against him
-    lockout = ca.Span(span.pids, span.n * [1, 0.4, 1], span.m, span.index)
-    assert not (ca.best_span(lockout, parts, years=5).n[:, 1] > 0).any()
-    lockout.full = np.array([1, 0.4, 1])
-    assert (ca.best_span(lockout, parts, years=5).n[:, 1] > 0).mean() > 0.9
+            for years in (2, 5):
+                assert ((pick(few, parts, years=years).n > 0) == [True, False, True]).all()
+    small = ca.Span(big.pids, big.n * [0.1, 0.2, 0.1], big.m, big.index)   # his fullest
+    assert ((ca.best_span(small, parts).n > 0) == [False, True, False]).all()
 
     ids = span.pids
     names = {int(p): f"P{p}" for p in ids}

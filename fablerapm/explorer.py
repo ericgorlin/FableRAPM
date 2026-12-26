@@ -21,7 +21,7 @@ import numpy as np
 
 from .boxprior import CARRY
 from .careers import (
-    MIN_CAREER, PEAK_YEARS, POINTS_PER_WIN, REPLACEMENT, all_spans, career_variances,
+    MIN_CAREER, MIN_SEASON, PEAK_YEARS, POINTS_PER_WIN, REPLACEMENT, all_spans, career_variances,
     combine_seasons, possessions, season_parts,
 )
 from .config import season_end_year
@@ -36,7 +36,7 @@ from .ratings import (
 logger = logging.getLogger(__name__)
 
 SWITCHES = ["box", "years", "lead", "luck", "overlap"]     # bit 0, 1, 2, ...
-MIN_POSS = 1000
+MIN_POSS = MIN_SEASON
 MIN_POSS_CURRENT = 400      # for a season still being played
 MIN_PLAYOFF_POSS = 100      # enough to be listed on its own
 

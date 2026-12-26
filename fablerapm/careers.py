@@ -34,6 +34,7 @@ from .model import Fit
 REPLACEMENT = (-1.75, -0.25)
 POINTS_PER_WIN = 32.0
 PEAK_YEARS = 5
+MIN_SEASON = 1000           # possessions, for a season to count towards somebody's best
 SPANS = ("career", "peak", "row", "any")
 MIN_CAREER = 5000           # possessions, to be listed
 METRICS = ("orapm", "drapm", "rapm")
@@ -47,7 +48,6 @@ class Span:
     n: np.ndarray            # (players, seasons) regular-season possessions
     m: np.ndarray            # playoff possessions
     index: list[np.ndarray]  # per season: column of each real player here, in pids order
-    full: np.ndarray | float = 1.0      # (seasons,) possessions of a man who never sits
 
     def weights(self) -> tuple[np.ndarray, np.ndarray]:
         """Regular and playoff weights, each summing to one.
@@ -69,11 +69,7 @@ def possessions(pr: Prepared) -> Span:
                               + np.bincount(s.deff[rows].ravel(), minlength=s.n_real)) / 2
         n[at, t], m[at, t] = count(~s.playoffs), count(s.playoffs)
         index.append(at)
-    # lockout and pandemic seasons were short for everybody; one still being
-    # played is just short
-    full = np.array([(~s.playoffs).sum() / s.games["home"].nunique() for s in pr.seasons])
-    done = np.array([s.playoffs.any() for s in pr.seasons])
-    return Span(pids, n, m, index, np.where(done, full, full.max()))
+    return Span(pids, n, m, index)
 
 
 def season_parts(pr: Prepared, f: Fit, span: Span) -> np.ndarray:
@@ -93,18 +89,18 @@ def season_parts(pr: Prepared, f: Fit, span: Span) -> np.ndarray:
 def _real_seasons(span: Span, parts: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Which seasons can be somebody's best, and how good each one was.
 
-    Those with at least half the playing time of his busiest, as a share of that
-    year's regular-season schedule: a five-game season is a missed season, a
-    lockout season is not. Ratings are already shrunk and tied to the years around
+    Those with a decent sample, or his fullest if he never had one.
+    Ratings are already shrunk and tied to the years around
     them, so the highest ones are a fair estimate of his best level, not a list
     of his luckiest seasons.
     """
-    share = span.n / span.full
-    return (share >= share.max(1, keepdims=True) / 2) & (span.n + span.m > 0), parts[:, :, 0] + parts[:, :, 1]
+    played = span.n + span.m
+    real = (played >= np.minimum(MIN_SEASON, played.max(1, keepdims=True))) & (played > 0)
+    return real, parts[:, :, 0] + parts[:, :, 1]
 
 
 def _only(span: Span, chosen: np.ndarray) -> Span:
-    return Span(span.pids, span.n * chosen, span.m * chosen, span.index, span.full)
+    return Span(span.pids, span.n * chosen, span.m * chosen, span.index)
 
 
 def best_span(span: Span, parts: np.ndarray, years: int = PEAK_YEARS) -> Span:
