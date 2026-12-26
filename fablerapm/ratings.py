@@ -18,8 +18,8 @@ from .build import is_built, load_names
 from .config import FIRST_SEASON_END, season_end_year, season_str
 from .dataset import FIXED, N_FOLDS, Season, load_season
 from .evaluate import (
-    STAR_BOOST, Prepared, blocks_for, cv_lambda, fit_model, plain, playoff_ratings, prepare,
-    ridge, uncertainty,
+    STAR_BOOST, Prepared, blocks_for, cv_lambda, fit_model, plain, playoff_ratings,
+    playoff_results, prepare, ridge, uncertainty,
 )
 from .model import Fit, Hyper, optimise
 
@@ -121,7 +121,7 @@ def table(pr: Prepared, f: Fit, names: dict[int, str], draws: int = 4000,
     """One row per player-season."""
     rng = np.random.default_rng(seed)
     in_playoffs = playoff_ratings(pr, f)
-    spread = uncertainty(pr, f)
+    spread, results = uncertainty(pr, f), playoff_results(pr, f)
     frames = []
     for t, s in enumerate(pr.seasons):
         p, both = s.n_real, len(s.pids)
@@ -189,6 +189,7 @@ def table(pr: Prepared, f: Fit, names: dict[int, str], draws: int = 4000,
             "playoff_rapm_cov": V[2, 0] + V[2, 1],
             "star_boost": boost[0] + boost[1],
             "playoff_record": po_o + po_d - o - d - boost[0] - boost[1],
+            "playoff_result": results[s.season][0], "playoff_result_se": results[s.season][1],
             "playoff_off_poss": np.bincount(s.off[s.playoffs].ravel(), minlength=p),
             "playoff_def_poss": np.bincount(s.deff[s.playoffs].ravel(), minlength=p),
             "box_orapm": (bo - np.average(bo, weights=n_o)) if bo is not None else np.nan,

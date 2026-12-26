@@ -161,7 +161,9 @@ def _leaders(r: pd.DataFrame, n: int, min_poss: float | None = None, by: str = "
     out["poss"], out["playoff poss"] = r["poss"], r["po"]
     if games == "playoffs":
         out["expected"] = r["rapm"] - r["playoff_record"]
-        out["his playoffs"] = r["playoff_record"].map("{:+.1f}".format)
+        out["result vs that"] = [f"{x:+.1f} +/- {e:.1f}" for x, e in
+                                 zip(r["playoff_result"], r["playoff_result_se"])]
+        out["moves him"] = r["playoff_record"].map("{:+.1f}".format)
     return out.rename(columns={"orapm": "off", "drapm": "def", "rapm": "total",
                                "rapm_sd": "+/-", f"{by}_floor": f"{100 * (sure or 0):.0f}% sure"})
 
@@ -183,7 +185,8 @@ def cmd_top(a) -> int:
                    a.sure / 100 if a.sure else None))
     if a.games == "playoffs":
         print("\nexpected: regular-season level plus the usual playoff gain for a star.\n"
-              "his playoffs: how far his own playoff results, this year's and others', moved him.")
+              "result vs that: what actually happened with him on the floor, mostly luck.\n"
+              "moves him: how far that, and his other years' playoffs, change his rating.")
     return 0
 
 

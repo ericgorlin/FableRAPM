@@ -121,6 +121,9 @@ def build_data(data_dir: Path, version: Version, settings_wanted=None) -> dict:
             "t": r["team"].tolist(),
             "n": r["n"].round().astype(int).tolist(),      # regular-season possessions
             "m": r["m"].round().astype(int).tolist(),      # playoff possessions
+            # playoff result against expectation, and its standard error
+            "x": (10 * r["playoff_result"].fillna(0)).round().astype(int).tolist(),
+            "xe": (10 * r["playoff_result_se"].fillna(0)).round().astype(int).tolist(),
             "best": (1000 * r["p_best"]).round().astype(int).tolist(),
         },
         # [source][offence, defence, total][regular, covariance, playoff part]

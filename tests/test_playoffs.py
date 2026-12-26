@@ -7,7 +7,8 @@ import pytest
 from fablerapm.boxprior import FEATURES, TRACKED, build_history, features
 from fablerapm.dataset import FIXED, Season, fixed_effects, moments
 from fablerapm.evaluate import (
-    STAR_BOOST, fit_model, plain, playoff_ratings, predict, prepare, stardom, uncertainty,
+    STAR_BOOST, fit_model, plain, playoff_ratings, playoff_results, predict,
+    prepare, stardom, uncertainty,
 )
 from fablerapm.model import Hyper
 
@@ -105,6 +106,12 @@ def test_a_playoff_riser_is_found(league):
     n = s.n_real
     gain = lambda g: (playoff_ratings(lifted, g)[s.season][0] - g.off[s.season][:n])
     change = gain(f) - gain(before)
+    # the raw result shows (nearly) the whole effect; the rating believes part
+    result, se = playoff_results(lifted, f)[s.season]
+    was, _ = playoff_results(pr, before)[s.season]
+    j = int(np.flatnonzero(s.pids == hero)[0])
+    assert 8 < (result - was)[j] < 16 and change[j] < (result - was)[j]
+    assert 1 < se[j] < 8
     assert s.pids[change.argmax()] == hero and change.max() > 2
     rows = np.flatnonzero(s.playoffs)
     y = ys[-1][rows]

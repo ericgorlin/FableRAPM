@@ -350,6 +350,39 @@ def playoff_ratings(pr: Prepared, f: Fit) -> dict[str, tuple[np.ndarray, np.ndar
     return out
 
 
+def playoff_results(pr: Prepared, f: Fit) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+    """What actually happened with each player on the floor in the playoffs.
+
+    Net points per 100 possessions above what we would have expected of these
+    ten players, leaving out what his own playoff record had already taught
+    the model about him, and the standard error of that number. This is raw
+    result, not skill: most of it is luck, as the error shows.
+    """
+    out = {}
+    for s in pr.seasons:
+        n = s.n_real
+        value, se = np.full(n, np.nan), np.full(n, np.nan)
+        rows = np.flatnonzero(s.playoffs)
+        if len(rows):
+            r = 100 * (s.y[rows] - predict(s, rows, f.off[s.season], f.deff[s.season],
+                                           f.fixed[s.season]))
+            if f.overlap:
+                r = r - 100 * f.overlap[s.season][rows]
+            r = r - r.mean()
+            each = np.repeat(r, 5)
+            o, d = s.off[rows].ravel(), s.deff[rows].ravel()
+            n_o, n_d = np.bincount(o, minlength=n), np.bincount(d, minlength=n)
+            ok = (n_o > 0) & (n_d > 0)
+            net = (np.bincount(o, each, n)[ok] / n_o[ok] - np.bincount(d, each, n)[ok] / n_d[ok])
+            k, q = s.twin[ok], f.stardom[s.season][ok]
+            own = (f.off[s.season][k] - STAR_BOOST[0] * q
+                   + f.deff[s.season][k] - STAR_BOOST[1] * q)
+            value[ok] = net + own
+            se[ok] = r.std() * np.sqrt(1 / n_o[ok] + 1 / n_d[ok])
+        out[s.season] = value, se
+    return out
+
+
 def uncertainty(pr: Prepared, f: Fit) -> dict[str, np.ndarray]:
     """Variances behind every way of mixing regular season and playoffs.
 
