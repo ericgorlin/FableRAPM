@@ -43,10 +43,6 @@
    "text": "A real but small gain, nearly half of it from deflections alone. Trusted freely, they made forecasts worse."
   },
   {
-   "name": "One shared aging curve",
-   "text": "Small help on past seasons, real help when predicting the next one."
-  },
-  {
    "name": "Learning the settings from data",
    "text": "Replaces the original's tune command. How far to trust each source is estimated, not picked."
   },
@@ -75,6 +71,10 @@
   {
    "name": "Rebound chances and box-outs",
    "text": "They only happen when a shot misses, so they gave away the answer. They looked great in one test and failed the fair one."
+  },
+  {
+   "name": "One aging curve for everybody",
+   "text": "Gone from the ratings. It marked down everyone under 22 and everyone over 37, and barely helped. Each player's own stats and lineup results trace his career instead."
   },
   {
    "name": "Personal aging curves",
@@ -115,7 +115,7 @@
    "switches": [
     {
      "name": "Start from the stats",
-     "why": "Before looking at lineups, guess from his box score, role and age. Lineup results then correct the guess.",
+     "why": "Before looking at lineups, guess from his box score and role. Lineup results then correct the guess.",
      "worth": "12.5% worse without them"
     },
     {
@@ -181,7 +181,7 @@
    "switches": [
     {
      "name": "Start from the stats",
-     "why": "Before looking at lineups, guess from his box score, role and age. Lineup results then correct the guess.",
+     "why": "Before looking at lineups, guess from his box score and role. Lineup results then correct the guess.",
      "worth": "8.9% worse without them"
     },
     {

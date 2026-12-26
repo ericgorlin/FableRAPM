@@ -198,3 +198,18 @@ def test_tracking_stats_only_count_where_recorded():
     assert (Z[:, FEATURES.index("charges_drawn")] == 0).all()
     assert (features(h, 1, list(range(5)), pids, tracking=False)[:, j] == 0).all()
     assert (features(h, 0, list(range(5)), pids, usable=[0])[:, j] == 0).all()
+
+
+def test_only_forecasts_use_a_shared_age_curve(league):
+    from fablerapm.boxprior import AGE, FEATURES
+    from fablerapm.evaluate import forecast
+    pr, _ = league
+    ix = [FEATURES.index(a) for a in AGE]
+    assert not pr.aging and (pr.feature(1)[:, ix] == 0).all()
+    f = fit_model(pr, Hyper(4, 4, 0, 0.9, 0.9), overlap=0.0, luck=None)
+    k = len(FEATURES)
+    np.testing.assert_allclose(f.beta[ix + [k + i for i in ix]], 0, atol=1e-12)
+    from dataclasses import replace
+    assert (replace(pr, aging=True).feature(1)[:, ix[0]] != 0).any()
+    gains, detail = forecast(pr, Hyper(4, 4, 0, 0.9, 0.9), Hyper(4, 4, 0, 0.9, 0.9), min_history=2)
+    assert np.isfinite(detail["nats"]).all() and "new model" in gains

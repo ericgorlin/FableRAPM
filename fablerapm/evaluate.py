@@ -23,7 +23,7 @@ differences between methods can actually be judged.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 import pandas as pd
@@ -98,12 +98,13 @@ class Prepared:
     first: dict[int, int]        # player id -> first season (end year)
     history: PlayerHistory
     tracking: bool = True        # use tracking and hustle stats where they exist
+    aging: bool = False          # one age curve for everybody; only forecasts want it
 
     def feature(self, t: int, drop=(), usable=None, carry: float = CARRY) -> np.ndarray:
         """Box features for season ``t`` from all games except the dropped folds."""
         keep = [k for k in range(N_FOLDS) if k not in drop]
         return features(self.history, t, keep, self.seasons[t].pids, usable, carry,
-                        self.tracking)
+                        self.tracking, self.aging)
 
 
 def _end(s: Season) -> int:
@@ -246,7 +247,7 @@ def overlap_shape(s: Season, Z: np.ndarray) -> np.ndarray:
     """
     load = sum(Z[:, FEATURES.index(n)] for n in SCORING_LOAD)
     v = load[s.off].sum(1)
-    v = (v - v.mean()) / v.std()
+    v = (v - v.mean()) / max(v.std(), 1e-9)
     return v * v - 1
 
 
@@ -522,7 +523,8 @@ def project(pr: Prepared, f: Fit, t: int, past: list[int], hyper: Hyper, max_gap
         known[a] = True
         played[a] += np.bincount(s.off.ravel(), minlength=len(s.pids))[b]
     if box:
-        Z = features(pr.history, t, list(range(N_FOLDS)), pids, past, tracking=pr.tracking)
+        Z = features(pr.history, t, list(range(N_FOLDS)), pids, past, tracking=pr.tracking,
+                     aging=pr.aging)
         k = Z.shape[1]
         uo, ud = uo + 100 * Z @ f.beta[:k], ud + 100 * Z @ f.beta_def[k:]
         ud[pids > 0] += f.def_shift.get(pr.seasons[past[-1]].season, 0.0)
@@ -590,6 +592,7 @@ def forecast(pr: Prepared, hyper: Hyper, hyper_no_box: Hyper, window: int = 8,
     Season-wide nuisance effects are refitted for every method.
     ``extra(t)`` may return more {name: (off, def, known)} to compare.
     """
+    pr = replace(pr, aging=True)
     gains: dict[str, list] = {}
     detail = []
     for t in range(min_history, len(pr.seasons)):
@@ -619,7 +622,7 @@ def forecast(pr: Prepared, hyper: Hyper, hyper_no_box: Hyper, window: int = 8,
             if name in fits and fits[name][1] is not None:
                 x = x + OVERLAP / 100 * overlap_shape(
                     target, features(pr.history, t, list(range(N_FOLDS)), target.pids, past,
-                                     tracking=pr.tracking))
+                                     tracking=pr.tracking, aging=True))
             xr = x - F @ (P @ x)
             g = score(target, rows, base + xr, base)
             gains.setdefault(name, []).append(g)

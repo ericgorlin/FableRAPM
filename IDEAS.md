@@ -27,7 +27,7 @@ standard errors is noise. Measured December 2026 on 1996-97 to 2025-26.
 | **Tracking and hustle stats** | about +0.7% when forecasting | Deflections, contested shots, loose balls, charges, screens, drives, touches, passes, shots defended. Kept on a short leash: ten times less freedom than box stats. Deflections alone give nearly half the gain. |
 | **Two versions that never mix** | - | Tracking exists from 2016-17, so that version is fitted on those seasons only. |
 | **Season in progress** | - | 2026-27 comes from SportsDataverse, refreshed daily. |
-| **One shared aging curve** | +98 ± 7 when forecasting | Same curve for everyone. |
+| **A shared aging curve, for forecasts only** | +98 ± 7 when forecasting | A season that has not been played has no box scores, so something has to say what a year of age does. Not used in any rating: see Parked. |
 | **Settings learned from data** | - | Five numbers, by maximum likelihood. Replaces `tune`. |
 | **Own parser** | no games dropped | The `pbpstats` route lost 10-27% of games in some seasons when run without its web fallbacks. |
 
@@ -42,6 +42,7 @@ standard errors is noise. Measured December 2026 on 1996-97 to 2025-26.
 | **Giving tracking stats full freedom** | -82 ± 14 when forecasting: 30 extra weights, many near-duplicates. |
 | **Original two-phase** (fit, then refit toward the first fit) | 13% worse than plain RAPM with one penalty for both phases; 0.6% better with each tuned (+20 ± 8 over 12 seasons). Passes over the same games are epochs of training: more of them means less regularization, not more knowledge. For a direction the data measure with strength d, one pass keeps d/(d+λ) of the raw signal and two keep 1-(λ/(d+λ))², the same as one pass with penalty λ²/(d+2λ). So shrinkage fades faster for players who play more, whether they are good or lucky. Stars stay 1.1 points too low, against 0.8 for plain RAPM and 0.1 to 0.3 for the new model (all ± 0.2). A second pass pays only if the first changes what it is asked: see the playoff gain and scorer overlap above, and pair chemistry below. |
 | **Last season's RAPM as the prior** | 8% better than plain RAPM (9,460). A good idea, overtaken by letting skill drift across all seasons. |
+| **One aging curve for everybody, in the ratings** | Removed. It predicted hidden games of 2016-17 on barely better (13 ± 7 of 3,875) while marking down everyone under 22 and everyone over 37, by about 0.6 on average and up to 1.6. Each player's own box scores and lineup results trace his career instead. |
 | **Personal aging curves** | A small personal trend helps by +13 ± 4, about 0.1%, at four times the cost; a larger one hurts (-43 ± 17). Letting skill move faster when young: +6 ± 2. When old: +1 ± 1. A box score already traces a career, so little is left to explain. |
 | **One number per career** | The box score does all the year-to-year work and lineups add a single constant for the whole career. Fits worse than letting that part drift: log-likelihood -91 with neighbouring seasons' box scores blended in, -255 with each season's alone. Close, but players change in ways a box score misses. A constant plus drift is untested. |
 | **Looser shrinkage for stars** (Student-t prior) | +10 ± 3 overall and +0.7 ± 0.8 for top-five stars. Real but too small to justify. Code kept in `model.star_scales`. |
@@ -109,6 +110,10 @@ The first version's README ended with this to-do list.
 
 ## Caveats worth remembering
 
+- **How many free numbers?** In the tracking version there are 10,994 regular
+  ratings (offence and defence for 5,497 player-seasons), but the prior ties
+  them together so tightly that they use up only about 930 effective degrees of
+  freedom, under one per player. Playoff extras add 4,378 more and use 23.
 - **Error bars** were checked on about 20,000 hidden results from 2016-17 on: misses
   were as wide as claimed (ratio 0.99), if anything a touch narrower.
 - **A player's playoff "team result"** belongs to all five players on the floor and is

@@ -184,13 +184,17 @@ def player_age(h: PlayerHistory, t: int) -> np.ndarray:
 
 def features(h: PlayerHistory, t: int, keep: list[int], pids: np.ndarray,
              usable: list[int] | None = None, carry: float = CARRY,
-             tracking: bool = True) -> np.ndarray:
+             tracking: bool = True, aging: bool = False) -> np.ndarray:
     """(len(pids), len(FEATURES)) for season index ``t``.
 
     ``keep``: folds whose games may be used, in every season. ``usable``:
     season indices that may be looked at (forecasts must not see the future).
     If ``t`` itself is not usable the result is a projection: past stats,
     this season's age.
+
+    ``aging`` adds one age curve shared by everybody. Ratings do without it: a
+    player's own box scores and lineup results trace his career. Forecasts need
+    it, because a season that has not happened has no box scores.
     """
     usable = list(range(len(h.ends)) if usable is None else usable)
     dist = {u: abs(int(h.ends[u] - h.ends[t])) for u in usable}
@@ -234,8 +238,8 @@ def features(h: PlayerHistory, t: int, keep: list[int], pids: np.ndarray,
         wt[u] * full[u] * (cols[u]["off_poss"] + cols[u]["def_poss"]) / 2
         for u in near)[idx] / 100) - 3.0
 
-    age = np.clip(player_age(h, t)[idx], 18, 43)
-    out["age"] = (age - 27) / 5
+    age = np.clip(player_age(h, t)[idx], 18, 43) if aging else np.zeros(len(idx))
+    out["age"] = (age - 27) / 5 * aging
     for kn in AGE_KNOTS:
         out[f"age_past_{kn}"] = np.maximum(age - kn, 0) / 5
     for name, a, c in CROSS:

@@ -116,8 +116,8 @@ added are worked out from them (`careers.wins`).
    event stream, then a small state machine turns it into possessions, each
    with ten players and the points scored. Free throws are credited to
    whoever was on the floor for the foul.
-2. **Starting guess** (`boxprior.py`). Shots, assists, steals, blocks, role
-   and age suggest how good each player is, plus deflections, contested shots,
+2. **Starting guess** (`boxprior.py`). Shots, assists, steals, blocks and role
+   suggest how good each player is, plus deflections, contested shots,
    drives and the like in the tracking version. His neighbouring seasons are
    blended in, so five games before an injury do not define a year.
 3. **Lineup results** (`model.py`). One Bayesian model covers all seasons of a version.
