@@ -81,6 +81,10 @@
    "text": "A small personal trend helps by about 0.1%, too little to justify; a bigger one hurts. A player's own box score already traces his rise and decline."
   },
   {
+   "name": "One number per career",
+   "text": "Let the box score explain every change from year to year. Close, but it fits worse than letting a player drift: some change never shows in the stats."
+  },
+  {
    "name": "Looser shrinkage for stars",
    "text": "Gains under 0.1% on hidden games and nothing measurable for the top five players. The score correction had already fixed most of the problem."
   },
