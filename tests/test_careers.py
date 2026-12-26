@@ -102,6 +102,13 @@ def test_table_wins_and_peak(fitted):
         other = ca.Span(span.pids, span.n * pick, span.m * pick, span.index)
         assert (worth(two) >= worth(other) - 1e-9).all()
 
+    # someone worse than a replacement in every season still gets a real stretch
+    poor = parts.copy()
+    poor[..., :2] = -9
+    low = ca.peak_span(pr, span, poor, years=2)
+    assert (2 * (low.n + low.m).sum(1) >= (two.n + two.m).sum(1)).all()
+    assert ((low.n + low.m).sum(1) > 0).all()
+
     ids = span.pids
     names = {int(p): f"P{p}" for p in ids}
     teams = pd.DataFrame({"player_id": ids, "team": "X", "teams": "X"})

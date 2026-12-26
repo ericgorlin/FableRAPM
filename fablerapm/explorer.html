@@ -159,8 +159,8 @@ function columns(){
   rating('t','Average',g(0,'t',w),'big','points per 100 possessions better than an average player of the time, over every possession he played.',1);
   rating('o','Offence',g(0,'o',w),'');rating('d','Defence',g(0,'d',w),'');
   if(m==='b'){rating('reg','Regular season',g(0,'t',0),'s');rating('po','Playoffs',g(0,'t',1),'s','his playoff level. For someone who never got there, what we would expect.')}
-  rating('peak',`Best ${C.peakYears} years`,g(1,'t',w),'','his average over the five years in a row that were worth most in the regular season.',1);
-  add('when','When',i=>h.a[i]*100+h.b[i],i=>span(h.a[i],h.b[i]),'l s');
+  rating('peak',`Best ${C.peakYears} years`,g(1,'t',w),'','his average over the five years in a row that were worth most in the regular season.',1);{const k=c.at(-1),get=k.get,show=k.show,none=i=>!(h.n[i]+h.m[i]);k.get=(i,x)=>none(i)?-99:get(i,x);k.show=i=>none(i)?'':show(i)}
+  add('when','When',i=>h.a[i]*100+h.b[i],i=>h.n[i]+h.m[i]?span(h.a[i],h.b[i]):'','l s');
   if(m!=='p')add('n','Regular possessions',i=>a.n[i],i=>num(a.n[i]),'s');
   if(m!=='r')add('m','Playoff possessions',i=>a.m[i],i=>num(a.m[i]),'s');
   if(m==='p')add('km','Playoffs played',i=>a.km[i],i=>a.km[i],'s');

@@ -84,12 +84,17 @@ def season_parts(pr: Prepared, f: Fit, span: Span) -> np.ndarray:
 
 def peak_span(pr: Prepared, span: Span, parts: np.ndarray, years: int = PEAK_YEARS) -> Span:
     """Each player's best ``years`` in a row: the stretch worth most over a
-    replacement, so neither a hot half-season nor a long decline wins."""
+    replacement, so neither a hot half-season nor a long decline wins. It must
+    hold at least half the minutes of his busiest stretch; otherwise, for
+    someone never worth a replacement, playing least would look best."""
     ends = np.array([season_end_year(s.season) for s in pr.seasons])
     worth = span.n * (parts[:, :, 0] + parts[:, :, 1] - sum(REPLACEMENT))
     windows = np.array([(ends >= y) & (ends < y + years)
                         for y in range(ends[0], max(ends[0], ends[-1] - years + 1) + 1)])
-    best = windows[(worth @ windows.T.astype(float)).argmax(1)]
+    inside = windows.T.astype(float)
+    played = (span.n + span.m) @ inside
+    enough = played >= played.max(1, keepdims=True) / 2
+    best = windows[np.where(enough, worth @ inside, -np.inf).argmax(1)]
     return Span(span.pids, span.n * best, span.m * best, span.index)
 
 
