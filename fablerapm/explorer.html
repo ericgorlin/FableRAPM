@@ -25,11 +25,11 @@ input[type=search]{width:220px}
 @media(max-width:860px){.main{grid-template-columns:minmax(0,1fr)}}
 .wrap{overflow-x:auto;border-block:1px solid var(--line)}
 table{border-collapse:separate;border-spacing:0;width:100%;font-variant-numeric:tabular-nums}
-th,td{padding:0 10px;height:44px;text-align:end;white-space:nowrap;border-bottom:1px solid var(--line);background:var(--bg)}
+th,td{padding:0 10px;height:48px;text-align:end;white-space:nowrap;border-bottom:1px solid var(--line);background:var(--bg)}
 tbody tr:last-child td{border-bottom:0}th{padding:0;font-weight:500;font-size:14px;vertical-align:bottom}
 th button{font:inherit;color:var(--soft);background:none;border:0;width:100%;min-height:52px;padding:6px 10px;text-align:inherit;cursor:pointer;line-height:1.2;white-space:normal;min-width:62px}
 th button:hover{color:var(--ink)}th[aria-sort] button{color:var(--ink);font-weight:600}th button i{font-style:normal;display:inline-block;width:1em}
-.l{text-align:start}td.s{color:var(--soft);font-size:14.5px}td small{font-size:13px;font-weight:400;color:var(--soft)}td.on{font-weight:600}td.big{font-weight:600}
+.l{text-align:start}td.s{color:var(--soft);font-size:14.5px}td small{font-size:13px;font-weight:400;color:var(--soft)}.yr{display:block;line-height:1.2;margin-top:-1px}td.on{font-weight:600}td.big{font-weight:600}
 .st{position:sticky;z-index:1}.st.n{left:0;width:44px;min-width:44px;color:var(--soft)}.st.p{left:44px}thead .st{z-index:2}
 td.p button{font:600 16px Inter,sans-serif;color:inherit;background:none;border:0;padding:0;height:43px;text-align:start;cursor:pointer;max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 tbody tr{cursor:pointer}tbody tr:hover td,tr.sel td{background:var(--pick)}
@@ -153,19 +153,20 @@ function columns(){
  const s=view(),m=mode(),w=wt(),low=sure()?`${Math.round(100-100*sure())}% low`:'',B=l=>low?`${l}, ${low}`:l,c=[],add=(id,label,get,show,cls='',tip='',rate)=>c.push({id,label,get,show:show||(i=>sg(get(i))),cls,tip,rate});
  const rating=(id,label,f,cls,tip,err,whole)=>add(id,B(label),(i,c)=>at(f(i,c)),i=>{const x=f(i),n=whole?num:sg;return n(at(x))+(err?`<small> ± ${whole?num(x[1]):x[1].toFixed(1)}</small>`:'')},cls,tip,1);
  add('player','Player',i=>P0[who(i)],null,'l p');
+ const under=f=>{const k=c.at(-1),show=k.show;k.show=i=>`${show(i)}<small class="yr">${f(i)}</small>`};
  if(s==='career'){const a=C.spans[0],top1=C.spans[1],h=C.spans[2],g=(j,k,w)=>(i,c)=>career(j,i,k,w,c);
   add('team','Team',i=>C.t[i],i=>`<span title="${esc(C.ts[i])}">${esc(C.t[i])}</span>`,'l s','the one he played most for. The team filter finds everyone who ever played there, but rates the whole career.');
   add('years','Years',i=>a.a[i]*100+a.b[i],i=>(C.cut[i]?'… ':'')+span(a.a[i],a.b[i]),'l s',`… means his career began before ${D.seasons[0]}. Those years are not counted.`);
   rating('wins','Wins added',(i,c)=>wins(i,'t',c),'big',`what his whole career was worth: wins compared with giving his minutes to the ninth or tenth man of an average team. ${{r:'Regular season only',b:'Regular season plus playoffs, every win equal',p:'Playoffs only'}[m]}.`,1,1);
   rating('t','Average',g(0,'t',w),'big','points per 100 possessions better than an average player of the time, over every possession he played.',1);
+  rating('peak','Peak',g(1,'t',w),'',`his level at his best point${code>>1&1?'. Every season is rated with the years around it in mind, so one lucky season does not make a peak':', going by one season alone, luck included'}. Seasons under ${num(D.minPoss)} possessions are too small a sample to count.`,1);
+  under(i=>D.seasons[top1.a[i]]);
+  rating('row5',`Best ${C.peakYears} in a row`,g(2,'t',w),'','his highest average over five regular seasons in a row. Short seasons are skipped, by the same rule as the peak.',1);
+  under(i=>span(h.a[i],h.b[i]));
+  rating('any5',`Best ${C.peakYears}, any years`,g(3,'t',w),'','his five highest-rated seasons wherever they fall, short ones left out.',1);
+  under(i=>runs(C.which[i]));
   rating('o','Offence',g(0,'o',w),'');rating('d','Defence',g(0,'d',w),'');
   if(m==='b'){rating('reg','Regular season',g(0,'t',0),'s');rating('po','Playoffs',g(0,'t',1),'s','his playoff level. For someone who never got there, what we would expect.')}
-  rating('peak','Peak',g(1,'t',w),'',`his level at his best point${code>>1&1?'. Every season is rated with the years around it in mind, so one lucky season does not make a peak':', going by one season alone, luck included'}. Seasons under ${num(D.minPoss)} possessions are too small a sample to count.`,1);
-  add('peakyear','When',i=>top1.a[i],i=>D.seasons[top1.a[i]],'l s');
-  rating('row5',`Best ${C.peakYears} in a row`,g(2,'t',w),'','his highest average over five regular seasons in a row. Short seasons are skipped, by the same rule as the peak.',1);
-  add('when','Years',i=>h.a[i]*100+h.b[i],i=>span(h.a[i],h.b[i]),'l s');
-  rating('any5',`Best ${C.peakYears}, any years`,g(3,'t',w),'','his five highest-rated seasons wherever they fall, short ones left out.',1);
-  add('which','Which',i=>C.which[i][0],i=>runs(C.which[i]),'l s');
   if(m!=='p')add('n','Regular possessions',i=>a.n[i],i=>num(a.n[i]),'s');
   if(m!=='r')add('m','Playoff possessions',i=>a.m[i],i=>num(a.m[i]),'s');
   if(m==='p')add('km','Playoffs played',i=>a.km[i],i=>a.km[i],'s');
