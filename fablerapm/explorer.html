@@ -9,7 +9,7 @@
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#fff,#0b1726);--ink:light-dark(#10223a,#eef4fb);--soft:light-dark(#52637a,#a3b4c8);--line:light-dark(#d9e1ea,#22344b);--sky:light-dark(#4fb3e8,#14507a);--onsky:light-dark(#10223a,#fff);--off:light-dark(#e8590c,#ec6f26);--def:light-dark(#1f6fb5,#4a9be0);--c3:light-dark(#0f8a5f,#2ea57a);--pick:light-dark(#eaf5fc,#12263c)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
-*{box-sizing:border-box;min-width:0}
+*{box-sizing:border-box;min-width:0}[hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
 h1,h2,h3{font-family:Outfit,Inter,sans-serif;font-weight:600;line-height:1.08;margin:0;text-wrap:balance}
 h1{font-size:clamp(32px,5vw,48px)}h2{font-size:clamp(24px,3vw,32px)}h3{font-size:19px}
@@ -25,7 +25,7 @@ input[type=search]{width:220px}
 @media(max-width:860px){.main{grid-template-columns:minmax(0,1fr)}}
 .row{display:grid;grid-template-columns:30px minmax(0,1.3fr) minmax(0,1.3fr) 96px;gap:12px;align-items:center;width:100%;border:0;border-bottom:1px solid var(--line);background:none;color:inherit;font:inherit;text-align:start;padding:8px 6px;min-height:52px;cursor:pointer}
 .row:hover{background:var(--pick)}.row[aria-pressed=true]{background:var(--pick)}
-.rk{color:var(--soft);font-variant-numeric:tabular-nums}.nm{font-weight:600;line-height:1.25}.nm small{display:block;font-weight:400;color:var(--soft);font-size:13.5px}
+.why{grid-column:2/-1;color:var(--soft);font-size:13.5px;line-height:1.35;margin-top:-6px}.rk{color:var(--soft);font-variant-numeric:tabular-nums}.nm{font-weight:600;line-height:1.25}.nm small{display:block;font-weight:400;color:var(--soft);font-size:13.5px}
 .tot{text-align:end;font-variant-numeric:tabular-nums;font-weight:600;font-size:18px;line-height:1.2}.tot small{display:block;font-size:13px;font-weight:400;color:var(--soft)}
 .bars{position:relative;height:44px}.bars i{position:absolute;height:12px;border-radius:0 4px 4px 0}.bars i.neg{border-radius:4px 0 0 4px}
 .bars .o{top:2px;background:var(--off)}.bars .d{top:16px;background:var(--def)}.bars u{position:absolute;top:36px;height:2px;background:var(--ink)}.bars u::before,.bars u::after{content:"";position:absolute;top:-4px;width:2px;height:10px;background:var(--ink)}.bars u::before{left:0}.bars u::after{right:0}.bars s{position:absolute;top:32px;width:10px;height:10px;margin-left:-5px;border-radius:50%;background:var(--ink);box-shadow:0 0 0 2px var(--bg)}.bars b{position:absolute;top:0;bottom:0;width:1px;background:var(--soft)}
@@ -108,7 +108,7 @@ button.b{font:600 15px Inter,sans-serif;height:44px;padding:0 16px;border-radius
 {
 const $=i=>document.getElementById(i);
 let D,R,F,V,N,FULL,P0,maxN;
-const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';'),sg=v=>(v>0?'+':v<0?'−':'')+Math.abs(v).toFixed(1);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';'),sg=v=>{const t=Math.abs(v).toFixed(1);return t==='0.0'?t:(v>0?'+':'−')+t};
 const plain=s=>s.normalize('NFKD').replace(/[\u0300-\u036f.'’‘]/g,'').replace(/[-\s]+/g,' ').toLowerCase().trim();
 const PCOL=['--off','--def','--c3'];
 let code=0,shown=25,picks=[];
@@ -149,11 +149,11 @@ function list(){
  const top=rows.slice(0,shown);let lo=0,hi=1;
  for(const[i]of top){const v=val(i,k),e=z*sdv(i,k);lo=Math.min(lo,v-e,val(i,'o'),val(i,'d'));hi=Math.max(hi,v+e,val(i,'o'),val(i,'d'))}
  const x=v=>(v-lo)/(hi-lo)*100,bar=(v,c)=>`<i class="${c}${v<0?' neg':''}" style="left:${x(Math.min(v,0))}%;width:${Math.max(Math.abs(x(v)-x(0)),.4)}%"></i>`;
- $('list').innerHTML=top.map(([i,r])=>{const o=val(i,'o'),d=val(i,'d'),v=val(i,k),e=sdv(i,k),b=R.best[i]/10,y=s==='all'?', '+D.seasons[R.s[i]]:'';
-  const note=m==='p'?`${num(R.m[i])} playoff possessions<br>Expected ${sg(val(i,'t')-own(i))}. Results there: ${Math.abs(R.x[i]/10).toFixed(1)} ${R.x[i]<0?'below':'above'} that (± ${(R.xe[i]/10).toFixed(1)}), so he moves ${sg(own(i))}`
+ $('list').innerHTML=top.map(([i,r])=>{const why=m==='p'?`<span class="why">Expected ${sg(val(i,'t')-own(i))}. Results ${Math.abs(R.x[i]/10).toFixed(1)} ${R.x[i]<0?'below':'above'} that (± ${(R.xe[i]/10).toFixed(1)}). Counting his other years too, that moves him ${sg(own(i))}.</span>`:'';const o=val(i,'o'),d=val(i,'d'),v=val(i,k),e=sdv(i,k),b=R.best[i]/10,y=s==='all'?', '+D.seasons[R.s[i]]:'';
+  const note=m==='p'?`${num(R.m[i])} playoff possessions`
    :m==='b'?(R.m[i]?`${num(R.n[i])} regular, ${num(R.m[i])} playoff possessions`:`${num(R.n[i])} possessions, ${D.unfinished.includes(R.s[i])?'playoffs still to come':'missed the playoffs'}`)
    :`${num(R.n[i])} possessions${code===FULL&&!sure()&&k==='t'&&s!=='all'&&b>=1?`<br>${Math.round(b)}% chance he was the best`:''}`;
-  return`<button class="row" data-i="${i}" aria-pressed="${picks.includes(R.p[i])}"><span class="rk">${r}</span><span class="nm">${esc(D.players[R.p[i]])}<small>${esc(R.t[i])}${y}, ${note}</small></span><span class="bars" data-t="${esc(D.players[R.p[i]])}: offence ${sg(o)} ± ${sdv(i,'o').toFixed(1)}, defence ${sg(d)} ± ${sdv(i,'d').toFixed(1)}, total ${sg(o+d)} ± ${sdv(i,'t').toFixed(1)}">${bar(o,'o')}${bar(d,'d')}<b style="left:${x(0)}%"></b><u style="left:${x(v-z*e)}%;width:${x(v+z*e)-x(v-z*e)}%"></u><s style="left:${x(v)}%"></s></span><span class="tot">${sg(sure()?low(i,k):v)}<small>${sure()?`best guess ${sg(v)}`:`± ${e.toFixed(1)}`}</small></span></button>`}).join('')||`<p style="padding:24px 0">${nobody(q,s)}</p>`;
+  return`<button class="row" data-i="${i}" aria-pressed="${picks.includes(R.p[i])}"><span class="rk">${r}</span><span class="nm">${esc(D.players[R.p[i]])}<small>${esc(R.t[i])}${y}, ${note}</small></span><span class="bars" data-t="${esc(D.players[R.p[i]])}: offence ${sg(o)} ± ${sdv(i,'o').toFixed(1)}, defence ${sg(d)} ± ${sdv(i,'d').toFixed(1)}, total ${sg(o+d)} ± ${sdv(i,'t').toFixed(1)}">${bar(o,'o')}${bar(d,'d')}<b style="left:${x(0)}%"></b><u style="left:${x(v-z*e)}%;width:${x(v+z*e)-x(v-z*e)}%"></u><s style="left:${x(v)}%"></s></span><span class="tot">${sg(sure()?low(i,k):v)}<small>${sure()?`est. ${sg(v)}`:`± ${e.toFixed(1)}`}</small><small>${sg(o)} / ${sg(d)}</small></span>${why}</button>`}).join('')||`<p style="padding:24px 0">${nobody(q,s)}</p>`;
  $('more').hidden=rows.length<=shown;
 }
 function moved(){
@@ -190,7 +190,7 @@ $('chart').onpointermove=e=>{const r=$('chart').getBoundingClientRect(),x=e.clie
  tip(e,m&&`<b>${esc(D.players[R.p[m.i]])}</b>, ${D.seasons[R.s[m.i]]} ${esc(R.t[m.i])}<br>Total ${sg(val(m.i,'t'))} ± ${sdv(m.i,'t').toFixed(1)}<br>Offence ${sg(val(m.i,'o'))}, defence ${sg(val(m.i,'d'))}<br>${num(R.n[m.i])} regular${R.m[m.i]?`, ${num(R.m[m.i])} playoff`:''} possessions`)};
 $('chart').onpointerleave=e=>tip(e);
 $('list').onpointermove=e=>{const b=e.target.closest('.bars');tip(e,b&&esc(b.dataset.t))};$('list').onpointerleave=e=>tip(e);
-const save=()=>store.set({v:$('ver').value,want,wt:$('wt').value,sort:$('sort').value,code,ids:picks.map(p=>D.ids[p]),season:$('season').value,by:$('by').value});
+const save=()=>store.set({v:$('ver').value,games:want,wt:$('wt').value,sort:$('sort').value,code,ids:picks.map(p=>D.ids[p]),season:$('season').value,by:$('by').value});
 const all=()=>{list();moved();chips();draw();save()};
 $('list').onclick=e=>{const b=e.target.closest('.row');if(!b)return;const p=R.p[b.dataset.i],j=picks.indexOf(p);j>=0?picks.splice(j,1):(picks.length>2&&picks.shift(),picks.push(p));const y=scrollY,i=b.dataset.i;all();scrollTo(0,y);$('list').querySelector(`[data-i="${i}"]`)?.focus({preventScroll:true})};
 $('chips').onclick=e=>{const p=e.target.dataset.p;if(p!=null){picks=picks.filter(q=>q!=p);all();($('chips').querySelector('button')||$('axis')).focus({preventScroll:true})}};
@@ -221,7 +221,7 @@ function load(name,was){
  e.onload=()=>show(name,was);e.onerror=()=>{$('title').textContent='Could not load that version';$('ver').value=D?.version||'tracking'};document.head.append(e);
 }
 $('ver').onchange=()=>{const s=D.seasons[$('season').value],keep=picks.map(p=>D.ids[p]);const v=$('ver').value;load(v,{ids:keep,want:s});};
-const was=store.get();if(['t','o','d'].includes(was.by))$('by').value=was.by;if(['p','r','b'].includes(was.want))want=was.want;for(const i of['wt','sort'])if([...$(i).options].some(o=>o.value===was[i]))$(i).value=was[i];
+const was=store.get();if(['t','o','d'].includes(was.by))$('by').value=was.by;if(['p','r','b'].includes(was.games))want=was.games;for(const i of['wt','sort'])if([...$(i).options].some(o=>o.value===was[i]))$(i).value=was[i];
 if(was.v==='box')$('ver').value='box';
 load($('ver').value,was);
 const ro=new ResizeObserver(()=>D&&draw());ro.observe($('chart'));
