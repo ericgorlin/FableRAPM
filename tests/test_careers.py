@@ -102,6 +102,11 @@ def test_table_wins_and_peak(fitted):
         other = ca.Span(span.pids, span.n * pick, span.m * pick, span.index)
         assert (worth(two) >= worth(other) - 1e-9).all()
 
+    # any years: at least as valuable as the same number in a row
+    free = ca.best_span(pr, span, parts, years=2)
+    assert ((free.n + free.m > 0).sum(1) <= 2).all()
+    assert (worth(free) >= worth(two) - 1e-9).all()
+
     # someone worse than a replacement in every season still gets a real stretch
     poor = parts.copy()
     poor[..., :2] = -9

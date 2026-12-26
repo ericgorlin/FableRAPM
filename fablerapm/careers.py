@@ -7,10 +7,11 @@ share a prior, box weights and each other's evidence, so their errors move
 together and do not average out the way independent ones would. The exact
 covariance between every pair of his seasons is worked out here.
 
-Three questions, three numbers:
+Four questions, four numbers:
 
     average    how good was he, per 100 possessions, over everything he played?
     peak       the same over his best five years in a row
+    best       the same over his best five seasons, wherever they fall
     wins       how much was it all worth, compared with giving those minutes
                to the ninth or tenth man of an average team?
 """
@@ -84,9 +85,9 @@ def season_parts(pr: Prepared, f: Fit, span: Span) -> np.ndarray:
 
 def peak_span(pr: Prepared, span: Span, parts: np.ndarray, years: int = PEAK_YEARS) -> Span:
     """Each player's best ``years`` in a row: the stretch worth most over a
-    replacement, so neither a hot half-season nor a long decline wins. It must
-    hold at least half the minutes of his busiest stretch; otherwise, for
-    someone never worth a replacement, playing least would look best."""
+    replacement, so neither a hot half-season nor a long decline wins. For
+    someone never worth a replacement, playing least would look best, so such a
+    stretch must hold at least half the minutes of his busiest one."""
     ends = np.array([season_end_year(s.season) for s in pr.seasons])
     worth = span.n * (parts[:, :, 0] + parts[:, :, 1] - sum(REPLACEMENT))
     windows = np.array([(ends >= y) & (ends < y + years)
@@ -94,8 +95,24 @@ def peak_span(pr: Prepared, span: Span, parts: np.ndarray, years: int = PEAK_YEA
     inside = windows.T.astype(float)
     played = (span.n + span.m) @ inside
     enough = played >= played.max(1, keepdims=True) / 2
-    best = windows[np.where(enough, worth @ inside, -np.inf).argmax(1)]
+    value = worth @ inside
+    best = windows[np.where(enough | (value > 0), value, -np.inf).argmax(1)]
     return Span(span.pids, span.n * best, span.m * best, span.index)
+
+
+def best_span(pr: Prepared, span: Span, parts: np.ndarray, years: int = PEAK_YEARS) -> Span:
+    """Each player's ``years`` seasons worth most over a replacement, in any
+    order. More flattering than a stretch in a row: picking the high points
+    also picks the lucky ones. A season below replacement level counts only
+    after the better ones, and a short one of those last of all."""
+    played = span.n + span.m
+    worth = span.n * (parts[:, :, 0] + parts[:, :, 1] - sum(REPLACEMENT))
+    short = played < played.max(1, keepdims=True) / 2
+    worth = np.where(short & (worth <= 0), worth - 1e9, worth)
+    worth = np.where(played > 0, worth, -np.inf)
+    rank = np.argsort(np.argsort(-worth, axis=1, kind="stable"), axis=1)
+    chosen = (rank < years) & (played > 0)
+    return Span(span.pids, span.n * chosen, span.m * chosen, span.index)
 
 
 def combine_seasons(span: Span, parts: np.ndarray) -> np.ndarray:
@@ -190,15 +207,14 @@ def total_weights(n, m, games: str) -> tuple[np.ndarray, np.ndarray]:
 
 def career_table(pr: Prepared, f: Fit, names: dict[int, str], began: dict[int, int],
                  teams: pd.DataFrame) -> pd.DataFrame:
-    """One row per player and ``span`` (career, peak)."""
+    """One row per player and ``span`` (career, peak, best)."""
     span = possessions(pr)
     parts = season_parts(pr, f, span)
-    peak = peak_span(pr, span, parts)
+    spans = [span, peak_span(pr, span, parts), best_span(pr, span, parts)]
     frames = []
     label = np.array([s.season for s in pr.seasons])
     first_year = season_end_year(label[0])
-    for kind, sp, V in zip(("career", "peak"), (span, peak),
-                           career_variances(pr, f, [span, peak])):
+    for kind, sp, V in zip(("career", "peak", "best"), spans, career_variances(pr, f, spans)):
         c = combine_seasons(sp, parts)
         played = sp.n + sp.m > 0
         first, last = played.argmax(1), played.shape[1] - 1 - played[:, ::-1].argmax(1)

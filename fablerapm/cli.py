@@ -203,30 +203,33 @@ def cmd_careers(a) -> int:
     least = MIN_CAREER if a.min_poss is None else a.min_poss
     weight = {"regular": 0.0, "both": a.playoff_weight / 100, "playoffs": 1.0}[a.games]
     sure = 1 - a.lower_bound / 100 if a.lower_bound else None
-    every, peak = (c[c["span"] == k].set_index("player_id") for k in ("career", "peak"))
+    every, peak, five = (c[c["span"] == k].set_index("player_id")
+                         for k in ("career", "peak", "best"))
     poss = every["playoff_poss"] if a.games == "playoffs" else every["poss"] + every["playoff_poss"]
     if a.games == "playoffs":
         least = 1000 if a.min_poss is None else a.min_poss
     views = {"average": mixed(every, weight, sure), "peak": mixed(peak, weight, sure),
+             "best": mixed(five, weight, sure),
              "wins": mixed(wins(every, a.games), 0.0, sure)}
     col = "rapm_floor" if sure else "rapm"
     top = views[a.rank].loc[lambda x: poss.reindex(x.index) >= least]
     ids = top.sort_values(col, ascending=False).head(a.n).index
-    avg, best, won = (views[k].loc[ids] for k in ("average", "peak", "wins"))
+    avg, best, some, won = (views[k].loc[ids] for k in ("average", "peak", "best", "wins"))
     pm = lambda x, d: [f"{v:.{d}f} +/- {s:.{d}f}" for v, s in zip(x["rapm"], x["rapm_sd"])]
     out = pd.DataFrame({
         "#": range(1, len(ids) + 1), "player": avg["player"],
         "years": [f"{'...' if cut else ''}{x[:4]}-{y[-2:]}" for cut, x, y in
                   zip(avg["cut_short"], avg["from"], avg["to"])],
         "off": avg["orapm"], "def": avg["drapm"], "average": pm(avg, 1),
-        "best 5 years": pm(best, 1), "when": [f"{x[:4]}-{y[-2:]}" for x, y in
+        "best 5 in a row": pm(best, 1), "when": [f"{x[:4]}-{y[-2:]}" for x, y in
                                                zip(best["from"], best["to"])],
+        "best 5, any years": pm(some, 1),
         "wins": pm(won, 0), "poss": avg["poss"].astype(int),
         "playoff poss": avg["playoff_poss"].astype(int)})
     if sure:
         out.insert(3, f"{a.lower_bound:g}% lower bound", views[a.rank].loc[ids, col])
     _show(out)
-    print("\naverage, best 5 years: points per 100 possessions better than an average player.\n"
+    print("\naverage, best 5: points per 100 possessions better than an average player.\n"
           "wins: added over the ninth or tenth man of an average team, "
           + {"regular": "regular season.", "playoffs": "playoffs.",
              "both": "regular season plus playoffs."}[a.games]
@@ -368,7 +371,7 @@ def main(argv=None) -> int:
     match.add_argument("versus", nargs="?")
     careers = add("careers", cmd_careers)
     careers.add_argument("-n", type=int, default=20)
-    careers.add_argument("--rank", choices=["average", "peak", "wins"], default="wins")
+    careers.add_argument("--rank", choices=["average", "peak", "best", "wins"], default="wins")
     careers.add_argument("--games", choices=["regular", "both", "playoffs"], default="both")
     careers.add_argument("--playoff-weight", type=float, default=50, metavar="PERCENT",
                          help="how much the playoffs count in averages with --games both")

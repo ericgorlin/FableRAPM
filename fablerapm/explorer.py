@@ -21,8 +21,8 @@ import numpy as np
 
 from .boxprior import CARRY
 from .careers import (
-    MIN_CAREER, PEAK_YEARS, POINTS_PER_WIN, REPLACEMENT, career_variances, combine_seasons, peak_span,
-    possessions, season_parts,
+    MIN_CAREER, PEAK_YEARS, POINTS_PER_WIN, REPLACEMENT, best_span, career_variances,
+    combine_seasons, peak_span, possessions, season_parts,
 )
 from .config import season_end_year
 from .evaluate import OVERLAP, PLAYOFF_LIFT, Prepared, fit_model, playoff_ratings, uncertainty
@@ -83,7 +83,7 @@ def build_data(data_dir: Path, version: Version, settings_wanted=None) -> dict:
     everything = 2 ** len(names) - 1
     settings, career_settings, career_spread = [None] * (everything + 1), [None] * (everything + 1), {}
     at_c = np.searchsorted(span.pids, listed)
-    peak = None
+    spans = None
     # the recommended setting goes first: it decides which years were his best
     for code in range(everything, -1, -1):
         on = {name: bool(code >> i & 1) for i, name in enumerate(names)}
@@ -97,14 +97,14 @@ def build_data(data_dir: Path, version: Version, settings_wanted=None) -> dict:
                 doubt[:, :, rows] = V[season][:, :, at]
             spread[source] = np.round(100 * doubt).astype(int).tolist()
         parts = season_parts(pr, f, span)
-        if peak is None:
-            peak = peak_span(pr, span, parts)
+        if spans is None:
+            spans = [span, peak_span(pr, span, parts), best_span(pr, span, parts)]
         if usual:
             career_spread[source] = [np.round(1000 * v[:, :, at_c]).astype(int).tolist()
-                                     for v in career_variances(pr, f, [span, peak])]
+                                     for v in career_variances(pr, f, spans)]
             f.links = None        # large
         career_settings[code] = [[milli(x) for x in combine_seasons(sp, parts)[at_c].T]
-                                 for sp in (span, peak)]
+                                 for sp in spans]
         extra = playoff_ratings(pr, f)
         o, d, po, pd_ = np.zeros((4, len(r)))
         for s in pr.seasons:
@@ -165,7 +165,8 @@ def build_data(data_dir: Path, version: Version, settings_wanted=None) -> dict:
             "t": teams["team"].reindex(listed).tolist(),
             "ts": teams["teams"].reindex(listed).tolist(),
             "cut": [int(began.get(int(p), 9999) < first_year) for p in listed],
-            "spans": [years(span), years(peak)],                 # career, best five years
+            "spans": [years(sp) for sp in spans],    # career, best five in a row, best five
+            "which": [np.flatnonzero(x).tolist() for x in (spans[2].n + spans[2].m > 0)[at_c]],
             "var": [career_spread[i] for i in range(4)],         # [source][span], x 1000
             "settings": career_settings,                         # [code][span][o, d, po, pd]
             "minPoss": MIN_CAREER, "peakYears": PEAK_YEARS,
