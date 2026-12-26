@@ -21,16 +21,22 @@ label.f{display:grid;gap:4px;font-size:14px;font-weight:500}
 select,input[type=search]{font:16px Inter,sans-serif;height:44px;padding:0 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);max-width:100%}
 input[type=search]{width:220px}
 :focus-visible{outline:3px solid var(--off);outline-offset:2px}
-.main{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(0,1fr);gap:clamp(24px,4vw,56px);align-items:start}
+.main{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:clamp(24px,4vw,56px);align-items:start}
 @media(max-width:860px){.main{grid-template-columns:minmax(0,1fr)}}
-.row{display:grid;grid-template-columns:30px minmax(0,1.3fr) minmax(0,1.3fr) 96px;gap:12px;align-items:center;width:100%;border:0;border-bottom:1px solid var(--line);background:none;color:inherit;font:inherit;text-align:start;padding:8px 6px;min-height:52px;cursor:pointer}
-.row:hover{background:var(--pick)}.row[aria-pressed=true]{background:var(--pick)}
-.why{grid-column:2/-1;color:var(--soft);font-size:13.5px;line-height:1.35;margin-top:-6px}.rk{color:var(--soft);font-variant-numeric:tabular-nums}.nm{font-weight:600;line-height:1.25}.nm small{display:block;font-weight:400;color:var(--soft);font-size:13.5px}
-.tot{text-align:end;font-variant-numeric:tabular-nums;font-weight:600;font-size:18px;line-height:1.2}.tot small{display:block;font-size:13px;font-weight:400;color:var(--soft)}
-.bars{position:relative;height:44px}.bars i{position:absolute;height:12px;border-radius:0 4px 4px 0}.bars i.neg{border-radius:4px 0 0 4px}
-.bars .o{top:2px;background:var(--off)}.bars .d{top:16px;background:var(--def)}.bars u{position:absolute;top:36px;height:2px;background:var(--ink)}.bars u::before,.bars u::after{content:"";position:absolute;top:-4px;width:2px;height:10px;background:var(--ink)}.bars u::before{left:0}.bars u::after{right:0}.bars s{position:absolute;top:32px;width:10px;height:10px;margin-left:-5px;border-radius:50%;background:var(--ink);box-shadow:0 0 0 2px var(--bg)}.bars b{position:absolute;top:0;bottom:0;width:1px;background:var(--soft)}
-@media(max-width:520px){.row{grid-template-columns:22px minmax(0,1.25fr) minmax(0,1fr) 76px;gap:8px}}
-.key{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:14px;color:var(--soft);margin:12px 0 6px}.key .ln::before{content:"";display:inline-block;width:18px;height:2px;margin-inline-end:7px;vertical-align:4px;background:var(--ink)}.key span:not(.ln)::before,.sw::before{content:"";display:inline-block;width:12px;height:12px;border-radius:3px;margin-inline-end:7px;vertical-align:-1px;background:var(--k)}
+.wrap{overflow-x:auto;border-block:1px solid var(--line)}
+table{border-collapse:separate;border-spacing:0;width:100%;font-variant-numeric:tabular-nums}
+th,td{padding:0 10px;height:44px;text-align:end;white-space:nowrap;border-bottom:1px solid var(--line);background:var(--bg)}
+tbody tr:last-child td{border-bottom:0}th{padding:0;font-weight:500;font-size:14px;vertical-align:bottom}
+th button{font:inherit;color:var(--soft);background:none;border:0;width:100%;min-height:52px;padding:6px 10px;text-align:inherit;cursor:pointer;line-height:1.2;white-space:normal;min-width:62px}
+th button:hover{color:var(--ink)}th[aria-sort] button{color:var(--ink);font-weight:600}th button i{font-style:normal;display:inline-block;width:1em}
+.l{text-align:start}td.s{color:var(--soft);font-size:14.5px}td small{font-size:13px;font-weight:400;color:var(--soft)}td.on{font-weight:600}td.big{font-weight:600}
+.st{position:sticky;z-index:1}.st.n{left:0;width:44px;min-width:44px;color:var(--soft)}.st.p{left:44px}thead .st{z-index:2}
+td.p button{font:600 16px Inter,sans-serif;color:inherit;background:none;border:0;padding:0;height:43px;text-align:start;cursor:pointer;max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+tbody tr{cursor:pointer}tbody tr:hover td,tr.sel td{background:var(--pick)}
+.rng{position:relative;display:block;width:130px;height:20px}.rng u{position:absolute;top:9px;height:2px;background:var(--ink)}.rng s{position:absolute;top:5px;width:10px;height:10px;margin-left:-5px;border-radius:50%;background:var(--def)}.rng b{position:absolute;top:0;bottom:0;width:1px;background:var(--line)}
+#legend{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:8px 32px;margin-top:18px;font-size:14.5px;color:var(--soft)}#legend b{color:var(--ink);font-weight:600}
+@media(max-width:620px){th,td{padding-inline:7px}th button{padding-inline:7px}.st.n{width:34px;min-width:34px;padding-inline:4px}.st.p{left:34px}td.p button{max-width:132px;font-size:15px}}
+.sw::before{content:"";display:inline-block;width:12px;height:12px;border-radius:3px;margin-inline-end:7px;vertical-align:-1px;background:var(--k)}
 button.b{font:600 15px Inter,sans-serif;height:44px;padding:0 16px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}button.b:hover{background:var(--pick)}
 .adj{display:grid;grid-template-columns:minmax(0,1fr) 52px;gap:4px 16px;padding:14px 0;border-bottom:1px solid var(--line);cursor:pointer}
 .adj strong{display:block}.adj span{font-size:14.5px;color:var(--soft);display:block}.adj em{font-style:normal;font-size:14px;font-weight:600;display:block;margin-top:4px}
@@ -56,33 +62,33 @@ button.b{font:600 15px Inter,sans-serif;height:44px;padding:0 16px;border-radius
 <p id="sub"></p>
 <div class="tools">
 <label class="f">Data<select id="ver"><option value="tracking">With tracking, 2016-17 on</option><option value="box">Box score only, 1996-97 on</option></select></label>
-<label class="f">Season<select id="season"></select></label>
+<label class="f">Show<select id="season"></select></label>
 <label class="f">Games<select id="set"><option value="r">Regular season</option><option value="b">Both</option><option value="p">Playoffs</option></select></label>
 <label class="f" id="wtl">Playoffs count for<select id="wt"><option value="0.1">10%</option><option value="0.25">25%</option><option value="0.5" selected>50%</option><option value="0.75">75%</option></select></label>
-<label class="f">Skill<select id="by"><option value="t">Total</option><option value="o">Offence</option><option value="d">Defence</option></select></label>
-<label class="f">Sort by<select id="sort"><option value="0">Best estimate</option><option value="0.75">25% lower bound</option><option value="0.9">10% lower bound</option><option value="0.95">5% lower bound</option><option value="0.99">1% lower bound</option></select></label>
-<label class="f">Playing time<select id="min"><option value="1">Regulars</option><option value="2">Starters</option><option value="0">Everyone</option></select></label>
+<label class="f">Numbers<select id="low"><option value="0">Best estimates</option><option value="0.75">25% lower bounds</option><option value="0.9">10% lower bounds</option><option value="0.95">5% lower bounds</option><option value="0.99">1% lower bounds</option></select></label>
+<label class="f">Team<select id="team"></select></label>
+<label class="f">Playing time<select id="min"></select></label>
 <label class="f">Find a player<input id="q" type="search" autocomplete="off"></label>
 </div></div></header>
 
-<section class="band"><div class="in main">
-<div>
-<div class="key"><span style="--k:var(--off)">Offence</span><span style="--k:var(--def)">Defence</span><span class="ln" id="lnk"></span></div>
-<p class="note" id="cnt" style="margin:0 0 8px"></p>
-<div id="list"></div>
+<section class="band"><div class="in">
+<p class="note" id="cnt" style="margin:0 0 10px"></p>
+<div class="wrap" id="wrap" tabindex="0" role="region" aria-labelledby="title"><table id="tab"><thead id="head"></thead><tbody id="list"></tbody></table></div>
+<p id="none" style="padding:24px 0" hidden></p>
 <p id="more" style="margin-top:14px"><button class="b" id="morebtn">Show more</button></p>
-</div>
-<aside>
-<h2>Adjustments</h2>
-<p class="note" style="margin-top:6px">Every switch shows a real refit of every season in this version. The percentages say how much worse the model predicts games it has never seen when that one is off.</p>
-<div id="adj" aria-live="off"></div>
-<p style="margin-top:14px"><button class="b" id="reset">Back to recommended</button></p>
-<div id="moved" style="margin-top:22px"></div>
-</aside>
+<div id="legend"></div>
 </div></section>
 
-<section class="band tint"><div class="in">
-<h2>Careers</h2>
+<section class="band tint"><div class="in main">
+<div><h2>Adjustments</h2>
+<p class="note" style="margin-top:6px">Every switch shows a real refit of every season in this version. The percentages say how much worse the model predicts games it has never seen when that one is off.</p>
+<div id="adj"></div>
+<p style="margin-top:14px"><button class="b" id="reset">Back to recommended</button></p></div>
+<div id="moved" aria-live="polite"></div>
+</div></section>
+
+<section class="band"><div class="in">
+<h2>Season by season</h2>
 <div class="chips" id="chips"></div>
 <div class="tools" style="margin:0 0 12px"><label class="f">Line up by<select id="axis"><option value="s">Season</option><option value="a">Age</option></select></label>
 <label class="f">Show<select id="what"><option value="t">Total</option><option value="o">Offence</option><option value="d">Defence</option></select></label></div>
@@ -91,14 +97,14 @@ button.b{font:600 15px Inter,sans-serif;height:44px;padding:0 16px;border-radius
 <p class="note">Dots are seasons with enough playing time to list; dotted links skip the others. <span id="bandnote"></span></p>
 </div></section>
 
-<section class="band"><div class="in">
+<section class="band tint"><div class="in">
 <h2 id="hh"></h2>
 <p style="margin-top:10px" id="hp"></p>
 <div class="hb" id="hb"></div>
 <p class="note" id="hn"></p>
 </div></section>
 
-<section class="band tint"><div class="in">
+<section class="band"><div class="in">
 <h2>What we tried</h2>
 <div class="two"><div><h3>Kept</h3><div id="kept"></div></div><div><h3>Parked</h3><div id="parked"></div></div></div>
 </div></section>
@@ -107,7 +113,7 @@ button.b{font:600 15px Inter,sans-serif;height:44px;padding:0 16px;border-radius
 <script>
 {
 const $=i=>document.getElementById(i);
-let D,R,F,V,N,FULL,P0,maxN,maxM;
+let D,R,C,F,V,N,FULL,P0,maxN,maxM;
 const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';'),sg=v=>{const t=Math.abs(v).toFixed(1);return t==='0.0'?t:(v>0?'+':'−')+t};
 const plain=s=>s.normalize('NFKD').replace(/[\u0300-\u036f.'’‘]/g,'').replace(/[-\s]+/g,' ').toLowerCase().trim();
 const PCOL=['--off','--def','--c3'];
@@ -115,62 +121,115 @@ let code=0,shown=25,picks=[];
 const store={get(){try{return JSON.parse(localStorage.getItem('fablerapm')||'{}')}catch{return{}}},set(v){try{localStorage.setItem('fablerapm',JSON.stringify(v))}catch{}}};
 let want='b';
 const NQ={0:1,.75:.6745,.9:1.2816,.95:1.6449,.99:2.3263};
-const live=s=>s!=='all'&&D.unfinished.includes(+s);
+const live=s=>s!=='all'&&s!=='career'&&D.unfinished.includes(+s);
 const mode=()=>live($('season').value)?'r':want;
 const wt=()=>({r:0,b:+$('wt').value,p:1})[mode()];
-const sure=()=>+$('sort').value;
-const sdv=(i,k,c=code)=>{const v=D.var[(c&1)+2*(c>>1&1)]['odt'.indexOf(k)],w=wt();return Math.sqrt((v[0][i]+2*w*v[1][i]+w*w*v[2][i])/100)};
-const low=(i,k,c=code)=>val(i,k,c)-NQ[sure()]*sdv(i,k,c);
-const key=(i,k,c=code)=>sure()?low(i,k,c):val(i,k,c);
-const boost=(i,c=code)=>{const s=D.settings[c];s.star??=new Map(s.q);return(s.star.get(i)||0)/100*(D.boost[0]+D.boost[1])};
+const sure=()=>+$('low').value,zz=()=>sure()?NQ[sure()]:1;
+const num=n=>Math.round(n).toLocaleString('en-US');
+const view=()=>$('season').value;           // 'career', 'all' or a season's index
+const vr=c=>(c&1)+2*(c>>1&1);
+/* A number is a x (regular rating) + b x (what the playoffs add), with its standard error. */
+const mix=(A,B,i,k,a,b,unit)=>{const reg=k==='o'?A[0][i]:k==='d'?A[1][i]:A[0][i]+A[1][i],dif=k==='o'?A[2][i]:k==='d'?A[3][i]:A[2][i]+A[3][i],v=B['odt'.indexOf(k)];
+ return[(a*reg+b*dif)/1000,Math.sqrt(Math.max(0,a*a*v[0][i]+2*a*b*v[1][i]+b*b*v[2][i])/unit)]};
+const season=(i,k,w,c=code)=>{const s=D.settings[c];return mix([s.o,s.d,s.po,s.pd],D.var[vr(c)],i,k,1,w,100)};
+const career=(j,i,k,w,c=code)=>mix(C.settings[c][j],C.var[vr(c)][j],i,k,1,w,1000);
+const wins=(i,k,c=code)=>{const u=1/(100*C.perWin),n=C.spans[0].n[i]*u,m=C.spans[0].m[i]*u,g=want,a=g==='r'?n:g==='p'?m:n+m,b=g==='r'?0:m,L=C.replacement,l=k==='o'?L[0]:k==='d'?L[1]:L[0]+L[1],[v,e]=mix(C.settings[c][0],C.var[vr(c)][0],i,k,a,b,1000);return[v-a*l,e]};
+const val=(i,k,c=code)=>season(i,k,wt(),c)[0],sdv=(i,k,c=code)=>season(i,k,wt(),c)[1];
+const at=([v,e])=>sure()?v-NQ[sure()]*e:v;   // the estimate, or its lower bound
+const boost=(i,c=code)=>D.settings[c].q[i]/1000;
 const own=(i,c=code)=>{const s=D.settings[c];return(s.po[i]+s.pd[i])/1000-boost(i,c)};
-const need=s=>{const l=+$('min').value;return mode()==='p'?Math.max(1,[D.minPlayoff,Math.min(250,.35*maxM[s]),Math.min(500,.6*maxM[s])][l]):[0,.35,.6][l]*maxN[s]};
-const val=(i,k,c=code)=>{const s=D.settings[c],w=wt(),o=s.o[i]+w*s.po[i],d=s.d[i]+w*s.pd[i];return(k==='o'?o:k==='d'?d:o+d)/1000};
-
-const pool=()=>{const s=$('season').value,p=mode()==='p',out=[];for(let i=0;i<N;i++)if((s==='all'||R.s[i]==s)&&(p?R.m:R.n)[i]>=need(R.s[i]))out.push(i);return out};
-const order=(ids,c)=>{const k=$('by').value;return ids.slice().sort((a,b)=>key(b,k,c)-key(a,k,c))};
-const nobody=(q,s)=>!P0.some(n=>n.includes(q))?`No player by that name has a listed season in this version. Listing takes ${num(D.minPoss)} possessions, ${D.minPlayoff} in the playoffs, or ${D.minPossCurrent} in a season still being played.`
- :s!=='all'&&!R.p.some((p,i)=>R.s[i]==s&&P0[p].includes(q))?`He is not listed for this season: it takes ${num(live(s)?D.minPossCurrent:D.minPoss)} possessions, or ${D.minPlayoff} in the playoffs. Set the season to "All seasons" to see his others.`
- :mode()==='p'&&!R.p.some((p,i)=>(s==='all'||R.s[i]==s)&&P0[p].includes(q)&&R.m[i]>=D.minPlayoff)?`He did not play ${D.minPlayoff} playoff possessions. Set games to "Regular season" or "Both".`:'He played less than that. Set playing time to "Everyone".';
-const num=n=>n.toLocaleString('en-US');
+const TIME={season:[['1','Regulars'],['2','Starters'],['0','Everyone']],r:[['1','10,000+ possessions'],['2','30,000+ possessions'],['0','5,000+ possessions']],p:[['1','1,000+ possessions'],['2','3,000+ possessions'],['0','250+ possessions']]};
+const need=s=>{const l=+$('min').value,p=mode()==='p';if(view()==='career')return(p?[250,1000,3000]:[C.minPoss,10000,30000])[l];
+ return p?Math.max(1,[D.minPlayoff,Math.min(250,.35*maxM[s]),Math.min(500,.6*maxM[s])][l]):[0,.35,.6][l]*maxN[s]};
+const teams=i=>view()==='career'?C.ts[i].split(' '):[R.t[i]];
+const who=i=>view()==='career'?C.p[i]:R.p[i];
+function pool(team=$('team').value){const s=view(),p=mode()==='p',out=[];
+ if(s==='career'){const a=C.spans[0];for(let i=0;i<C.p.length;i++)if((p?a.m[i]:a.n[i]+a.m[i])>=need()&&(!team||teams(i).includes(team)))out.push(i)}
+ else for(let i=0;i<N;i++)if((s==='all'||R.s[i]==s)&&(p?R.m:R.n)[i]>=need(R.s[i])&&(!team||R.t[i]===team))out.push(i);return out}
+const span=(a,b)=>`${D.seasons[a].slice(0,4)}–${+D.seasons[b].slice(0,4)+1}`;
+/* Columns: id, label, sort value, cell, class, legend. ``rate`` marks numbers the adjustments change. */
+function columns(){
+ const s=view(),m=mode(),w=wt(),low=sure()?`${Math.round(100-100*sure())}% low`:'',B=l=>low?`${l}, ${low}`:l,c=[],add=(id,label,get,show,cls='',tip='',rate)=>c.push({id,label,get,show:show||(i=>sg(get(i))),cls,tip,rate});
+ const rating=(id,label,f,cls,tip,err,whole)=>add(id,B(label),(i,c)=>at(f(i,c)),i=>{const x=f(i),n=whole?num:sg;return n(at(x))+(err?`<small> ± ${whole?num(x[1]):x[1].toFixed(1)}</small>`:'')},cls,tip,1);
+ add('player','Player',i=>P0[who(i)],null,'l p');
+ if(s==='career'){const a=C.spans[0],h=C.spans[1],g=(j,k,w)=>(i,c)=>career(j,i,k,w,c);
+  add('team','Team',i=>C.t[i],i=>`<span title="${esc(C.ts[i])}">${esc(C.t[i])}</span>`,'l s','the one he played most for. The team filter finds everyone who ever played there, but rates the whole career.');
+  add('years','Years',i=>a.a[i]*100+a.b[i],i=>(C.cut[i]?'… ':'')+span(a.a[i],a.b[i]),'l s',`… means his career began before ${D.seasons[0]}. Those years are not counted.`);
+  rating('wins','Wins added',(i,c)=>wins(i,'t',c),'big',`what his whole career was worth: wins compared with giving his minutes to the ninth or tenth man of an average team. ${{r:'Regular season only',b:'Regular season plus playoffs, every win equal',p:'Playoffs only'}[m]}.`,1,1);
+  rating('t','Average',g(0,'t',w),'big','points per 100 possessions better than an average player of the time, over every possession he played.',1);
+  rating('o','Offence',g(0,'o',w),'');rating('d','Defence',g(0,'d',w),'');
+  if(m==='b'){rating('reg','Regular season',g(0,'t',0),'s');rating('po','Playoffs',g(0,'t',1),'s','his playoff level. For someone who never got there, what we would expect.')}
+  rating('peak',`Best ${C.peakYears} years`,g(1,'t',w),'','his average over the five years in a row that were worth most in the regular season.',1);
+  add('when','When',i=>h.a[i]*100+h.b[i],i=>span(h.a[i],h.b[i]),'l s');
+  if(m!=='p')add('n','Regular possessions',i=>a.n[i],i=>num(a.n[i]),'s');
+  if(m!=='r')add('m','Playoff possessions',i=>a.m[i],i=>num(a.m[i]),'s');
+  if(m==='p')add('km','Playoffs played',i=>a.km[i],i=>a.km[i],'s');
+ }else{const g=(k,w)=>(i,c)=>season(i,k,w,c);
+  add('team','Team',i=>R.t[i],i=>esc(R.t[i]),'l s');
+  if(s==='all')add('years','Season',i=>R.s[i],i=>D.seasons[R.s[i]],'l s');
+  rating('t','Total',g('t',w),'big','points per 100 possessions better than an average player.',1);
+  add('range','Range',i=>season(i,'t',w)[0],null,'l rngc');
+  rating('o','Offence',g('o',w),'');rating('d','Defence',g('d',w),'');
+  if(m==='b'){rating('reg','Regular season',g('t',0),'s');rating('po','Playoffs',g('t',1),'s','his playoff level. For someone who missed them, what we would expect.')}
+  if(m==='p'){add('reg','Regular season',(i,c)=>season(i,'t',0,c)[0],null,'','his regular-season rating, where the total starts from.',1);
+   add('star','Usual gain',(i,c)=>boost(i,c),i=>boost(i)>=.05?sg(boost(i)):'','','good players gain more in the playoffs than their regular ratings say: about 13% of however far above average they are. Below-average players neither gain nor lose.',1);
+   add('own','Own record',(i,c)=>own(i,c),null,'','how far his own playoffs, this year and others, move him from there. Small, because most of a playoff run is luck.',1);
+   if(code===FULL)add('team5','Team result',i=>R.x[i],i=>`${sg(R.x[i]/10)} <span style="color:var(--soft)">± ${(R.xe[i]/10).toFixed(1)}</span>`,'','how much better or worse than expected his team did with him on the floor in these playoffs. All five players share it.')}
+  if(m==='r'&&s!=='all'&&code===FULL)add('best','Chance he was best',i=>R.best[i],i=>R.best[i]>=5?Math.round(R.best[i]/10)+'%':'','s');
+  if(m!=='p')add('n','Regular possessions',i=>R.n[i],i=>num(R.n[i]),'s');
+  if(m!=='r')add('m','Playoff possessions',i=>R.m[i],i=>R.m[i]||m==='p'?num(R.m[i]):live(R.s[i])?'to come':'missed','s');
+ }
+ return c}
+const TEXT=new Set(['player','team']);
+const START=()=>({id:view()==='career'?'wins':'t',up:false});
+let sort=null;
+const ranked=(ids,col,up,c)=>{const g=new Map(ids.map(i=>[i,col.get(i,c)]));return ids.slice().sort((a,b)=>{const x=g.get(a),y=g.get(b),d=typeof x==='string'?x.localeCompare(y):x-y;return(up?d:-d)||a-b})};
+const nobody=q=>{const s=view(),team=$('team').value,m=mode(),mine=n=>P0[n].includes(q);
+ if(!P0.some(n=>n.includes(q)))return`No player by that name is listed in this version. Listing takes ${num(D.minPoss)} possessions in a season, ${D.minPlayoff} in the playoffs, or ${D.minPossCurrent} in a season still being played.`;
+ if(team&&pool('').some(i=>mine(who(i))))return`He is listed, but not for ${team}. Set the team to "All teams".`;
+ if(s==='career')return C.p.some(mine)?`He played less than that. ${m==='p'?'Set games to "Regular season" or "Both".':'Lower the playing time.'}`:`A career needs ${num(C.minPoss)} possessions in this version to be listed. Choose a season or "All seasons" to find him.`;
+ if(s!=='all'&&!R.p.some((p,i)=>R.s[i]==s&&mine(p)))return`He is not listed for this season: it takes ${num(live(s)?D.minPossCurrent:D.minPoss)} possessions, or ${D.minPlayoff} in the playoffs. Choose "All seasons" to see his others.`;
+ return m==='p'&&!R.p.some((p,i)=>(s==='all'||R.s[i]==s)&&mine(p)&&R.m[i]>=D.minPlayoff)?`He did not play ${D.minPlayoff} playoff possessions. Set games to "Regular season" or "Both".`:'He played less than that. Set playing time to "Everyone".'};
+function fill(el,opts,keep){const was=keep??el.value;el.innerHTML=opts.map(([v,t])=>`<option value="${v}">${t}</option>`).join('');el.value=opts.some(o=>o[0]===was)?was:opts[0][0]}
 function list(){
- const s=$('season').value,L=live(s),m=mode(),k=$('by').value,z=NQ[sure()],ids=order(pool(),code),q=plain($('q').value);
+ const s=view(),L=live(s),m=mode(),car=s==='career',q=plain($('q').value),pc=Math.round(100*$('wt').value);
  for(const o of $('set').options)if(o.value!=='r')o.disabled=L;
- $('set').value=m;$('wtl').hidden=m!=='b';
- $('title').textContent=(s==='all'?'Best seasons since '+D.seasons[0]:'Best players, '+D.seasons[s]+(L?' so far':''));
- const pc=Math.round(100*$('wt').value);
- $('sub').textContent='Points per 100 possessions better than an average player, once the other nine on the floor are accounted for. '+({
-  r:'Rated on his regular-season level. Playoff games count as evidence for it too, after allowing for how the best players gain there.',
-  b:`A mix: ${100-pc}% his regular-season level and ${pc}% his playoff level. For anyone who missed the playoffs, that part is what we would expect of him.`,
-  p:`This is not playoff results alone, which are too few to trust. It starts from his regular-season level and adds the usual playoff gain if he is a star. What happened with him on the floor there${code>>1&1?', this year and others,':''} then moves it, but only as far as the sample can be trusted: over a few hundred possessions, most of it is luck.`})[m]+(L?` Based on ${D.games[s]} games, so expect movement. The playoffs have not been played yet.`:'');
- $('lnk').textContent=`${{t:'Total',o:'Offence',d:'Defence'}[k]}, ${sure()?`${Math.round(100-100*sure())}% to ${Math.round(100*sure())}% bounds`:'± 1 standard error'}`;
- $('cnt').textContent=`${num(ids.length)} ${s==='all'?'player seasons':'players'} with at least ${s==='all'&&m!=='p'?'the usual playing time':+$('min').value===0&&m!=='p'?`${num(L?D.minPossCurrent:D.minPoss)} possessions, or ${D.minPlayoff} in the playoffs`:num(Math.max(Math.round(need(s==='all'?0:+s)),1))+(m==='p'?' playoff':' regular-season')+' possessions'}. Tap one to add his career below.`;
- let rows=ids.map((i,r)=>[i,r+1]);if(q)rows=rows.filter(([i])=>P0[R.p[i]].includes(q));
- const top=rows.slice(0,shown);let lo=0,hi=1;
- for(const[i]of top){const v=val(i,k),e=z*sdv(i,k);lo=Math.min(lo,v-e,val(i,'o'),val(i,'d'));hi=Math.max(hi,v+e,val(i,'o'),val(i,'d'))}
- const x=v=>(v-lo)/(hi-lo)*100,bar=(v,c)=>`<i class="${c}${v<0?' neg':''}" style="left:${x(Math.min(v,0))}%;width:${Math.max(Math.abs(x(v)-x(0)),.4)}%"></i>`;
- $('list').innerHTML=top.map(([i,r])=>{const why=m==='p'?`<span class="why">${k==='t'?'':'In total: '}${sg(val(i,'t')-own(i)-boost(i))} in the regular season${boost(i)>=.05?`, ${sg(boost(i))} because stars gain in the playoffs`:''}, ${sg(own(i))} for his own playoff record.${code===FULL?` These playoffs, his team did ${Math.abs(R.x[i]/10).toFixed(1)} ${R.x[i]<0?'worse':'better'} than expected with him on the floor (± ${(R.xe[i]/10).toFixed(1)}).`:''}</span>`:'';const o=val(i,'o'),d=val(i,'d'),v=val(i,k),e=sdv(i,k),b=R.best[i]/10,y=s==='all'?', '+D.seasons[R.s[i]]:'';
-  const note=m==='p'?`${num(R.m[i])} playoff possessions`
-   :m==='b'?(R.m[i]?`${num(R.n[i])} regular, ${num(R.m[i])} playoff possessions`:`${num(R.n[i])} possessions, ${D.unfinished.includes(R.s[i])?'playoffs still to come':'missed the playoffs'}`)
-   :`${num(R.n[i])} possessions${code===FULL&&!sure()&&k==='t'&&s!=='all'&&b>=1?`<br>${Math.round(b)}% chance he was the best`:''}`;
-  return`<button class="row" data-i="${i}" aria-pressed="${picks.includes(R.p[i])}"><span class="rk">${r}</span><span class="nm">${esc(D.players[R.p[i]])}<small>${esc(R.t[i])}${y}, ${note}</small></span><span class="bars" data-t="${esc(D.players[R.p[i]])}: offence ${sg(o)} ± ${sdv(i,'o').toFixed(1)}, defence ${sg(d)} ± ${sdv(i,'d').toFixed(1)}, total ${sg(o+d)} ± ${sdv(i,'t').toFixed(1)}">${bar(o,'o')}${bar(d,'d')}<b style="left:${x(0)}%"></b><u style="left:${x(v-z*e)}%;width:${x(v+z*e)-x(v-z*e)}%"></u><s style="left:${x(v)}%"></s></span><span class="tot">${sg(sure()?low(i,k):v)}<small>${sure()?`est. ${sg(v)}`:`± ${e.toFixed(1)}`}</small><small>${sg(o)} / ${sg(d)}</small></span>${why}</button>`}).join('')||`<p style="padding:24px 0">${nobody(q,s)}</p>`;
+ $('set').value=m;$('wtl').hidden=m!=='b';fill($('min'),TIME[car?(m==='p'?'p':'r'):'season']);
+ fill($('team'),[['','All teams'],...[...new Set(car?C.ts.flatMap(t=>t.split(' ')):R.t.filter((t,i)=>s==='all'||R.s[i]==s))].sort().map(t=>[t,t])]);
+ const cols=columns();if(!sort||!cols.some(c=>c.id===sort.id))sort=START();
+ const col=cols.find(c=>c.id===sort.id),ids=ranked(pool(),col,sort.up,code),team=$('team').value;
+ $('title').textContent=car?`Best careers since ${D.seasons[0]}`:s==='all'?'Best seasons since '+D.seasons[0]:'Best players, '+D.seasons[s]+(L?' so far':'');
+ $('sub').textContent=(car?`A career is every season he played since ${D.seasons[0]}, weighted by how much he played.${D.version==='tracking'?' For whole careers, set the data to box score only.':''} `:'Points per 100 possessions better than an average player, once the other nine on the floor are accounted for. ')+({
+  r:'Rated on regular-season level. Playoff games count as evidence for it too, after allowing for how the best players gain there.',
+  b:`Averages are ${100-pc}% regular-season level and ${pc}% playoff level. For anyone who missed the playoffs, that part is what we would expect of him.`,
+  p:car?'His playoff ratings, weighted by how much he played in each year\'s playoffs.':`Not playoff results alone, which are too few to trust. It starts from his regular-season level, adds the usual gain for someone that good, then lets his own playoff results move it as far as the sample can be trusted.`})[m]+(L?` Based on ${D.games[s]} games, so expect movement. The playoffs have not been played yet.`:'');
+ const what=car?`${num(need())} ${m==='p'?'playoff ':''}possessions`:s==='all'&&m!=='p'?'the usual playing time':+$('min').value===0&&m!=='p'?`${num(L?D.minPossCurrent:D.minPoss)} possessions, or ${D.minPlayoff} in the playoffs`:num(Math.max(Math.round(need(s==='all'?0:+s)),1))+(m==='p'?' playoff':' regular-season')+' possessions';
+ $('cnt').textContent=`${num(ids.length)} ${s==='all'?'player seasons':'players'} with at least ${what}${team?(car?`, who played for ${team}`:` for ${team}`):''}. Click a column to sort by it, again to reverse. Click a player to add him to the chart below.`;
+ let rows=ids.map((i,r)=>[i,r+1]);if(q)rows=rows.filter(([i])=>P0[who(i)].includes(q));
+ const top=rows.slice(0,shown),rng=cols.find(c=>c.id==='range');let x=null,z=zz();
+ if(rng){let lo=0,hi=1;for(const[i]of top){const[v,e]=season(i,'t',wt());lo=Math.min(lo,v-z*e);hi=Math.max(hi,v+z*e)}x=v=>(v-lo)/(hi-lo)*100;
+  rng.show=i=>{const[v,e]=season(i,'t',wt());return`<span class="rng"><b style="left:${x(0)}%"></b><u style="left:${x(v-z*e)}%;width:${x(v+z*e)-x(v-z*e)}%"></u><s style="left:${x(v)}%"></s></span>`}}
+ $('head').innerHTML='<tr><th class="st n"><span style="display:block;padding:0 10px 15px">#</span></th>'+cols.map(c=>`<th class="${c.cls.includes('l')?'l':''}${c.id==='player'?' st p':''}"${c.id===sort.id?` aria-sort="${sort.up?'ascending':'descending'}"`:''}><button data-c="${c.id}">${esc(c.label)}${c.id===sort.id?`<i aria-hidden="true">${sort.up?' ↑':' ↓'}</i>`:''}</button></th>`).join('')+'</tr>';
+ $('list').innerHTML=top.map(([i,r])=>{const sel=picks.includes(who(i));return`<tr data-i="${i}"${sel?' class="sel"':''}><td class="st n">${r}</td>`+cols.map(c=>c.id==='player'?`<td class="l st p"><button aria-pressed="${sel}">${esc(D.players[who(i)])}</button></td>`:`<td class="${c.cls}${c.id===sort.id?' on':''}">${c.show(i)}</td>`).join('')+'</tr>'}).join('');
+ $('wrap').hidden=!top.length;$('none').hidden=!!top.length;if(!top.length)$('none').textContent=q?nobody(q):'Nobody fits these settings.';
+ $('legend').innerHTML=(sure()?[['Lower bounds',`there is a ${Math.round(100-100*sure())}% chance the true value is below the number shown. Offence and defence no longer add up to the total.`]]:[['±','one standard error. The true value is within it about two times in three.']]).concat(cols.filter(c=>c.tip).map(c=>[c.label,c.tip])).map(([a,b])=>`<p><b>${esc(a)}:</b> ${esc(b)}</p>`).join('');
  $('more').hidden=rows.length<=shown;
 }
 function moved(){
- if(code===FULL){$('moved').innerHTML='';return}
- const a=order(pool(),FULL),b=order(pool(),code),ra={},rb={};a.forEach((i,r)=>ra[i]=r+1);b.forEach((i,r)=>rb[i]=r+1);
- const near=a.filter(i=>ra[i]<=60||rb[i]<=60).map(i=>[i,val(i,$('by').value)-val(i,$('by').value,FULL)]).sort((x,y)=>y[1]-x[1]);
- const f=l=>l.map(([i,v])=>`<div><span>${esc(D.players[R.p[i]])}${$('season').value==='all'?', '+D.seasons[R.s[i]]:''}</span><b>${sg(v)}</b></div>`).join('');
- $('moved').innerHTML=`<h3>What your settings change</h3><div class="mv"><section>${f(near.slice(0,6))}</section><section>${f(near.slice(-6).reverse())}</section></div>`;
+ if(code===FULL){$('moved').innerHTML='<h3>What your settings change</h3><p class="note">Turn a switch off to see who gains and who loses.</p>';return}
+ const cols=columns(),col=cols.find(c=>c.id===sort.id&&c.rate)||cols.find(c=>c.id===START().id),a=ranked(pool(),col,false,FULL),b=ranked(pool(),col,false,code),ra=new Map(a.map((i,r)=>[i,r])),rb=new Map(b.map((i,r)=>[i,r]));
+ const near=a.filter(i=>ra.get(i)<60||rb.get(i)<60).map(i=>[i,col.get(i,code)-col.get(i,FULL)]).sort((x,y)=>y[1]-x[1]);
+ const f=l=>l.map(([i,v])=>`<div><span>${esc(D.players[who(i)])}${view()==='all'?', '+D.seasons[R.s[i]]:''}</span><b>${sg(v)}</b></div>`).join('');
+ $('moved').innerHTML=`<h3>What your settings change</h3><p class="note" style="margin-top:4px">${esc(col.label)}, among the top 60</p><div class="mv"><section>${f(near.slice(0,8))}</section><section>${f(near.slice(-8).reverse())}</section></div>`;
 }
-function chips(){$('chips').innerHTML=picks.map((p,j)=>`<span class="chip sw" style="--k:var(${PCOL[j]})">${esc(D.players[p])}<button data-p="${p}" aria-label="Remove ${esc(D.players[p])}">×</button></span>`).join('')||'<p>Tap players in the list above, up to three.</p>'}
+function chips(){$('chips').innerHTML=picks.map((p,j)=>`<span class="chip sw" style="--k:var(${PCOL[j]})">${esc(D.players[p])}<button data-p="${p}" aria-label="Remove ${esc(D.players[p])}">×</button></span>`).join('')||'<p>Click players in the table above, up to three.</p>'}
 let pts=[];
 function draw(){
  const el=$('chart'),W=el.clientWidth,H=el.clientHeight,L=36,B=30,T=14,Rr=34,k=$('what').value,ax=$('axis').value;pts=[];
  $('bandnote').textContent=(sure()?`Shaded: ${Math.round(100-100*sure())}% to ${Math.round(100*sure())}% bounds.`:'Shaded: ± 1 standard error, which covers the true value about two times in three.')+(mode()==='p'?` Only seasons with at least ${D.minPlayoff} playoff possessions are shown.`:'');
  const lost=ax==='a'?picks.filter(p=>D.birth[p]==null).map(p=>D.players[p]):[];$('cnote').textContent=lost.length?`No birth date on record for ${lost.join(' or ')}, so he cannot be lined up by age.`:'';
  const bare=mode()==='p'?picks.filter(p=>!R.p.some((q,i)=>q===p&&R.m[i]>=D.minPlayoff)).map(p=>D.players[p]):[];if(bare.length)$('cnote').textContent+=` ${bare.join(' and ')} had no playoffs long enough to show.`;
- const S=picks.map(p=>{const r=[];for(let i=0;i<N;i++)if(R.p[i]===p&&(mode()!=='p'||R.m[i]>=D.minPlayoff)){const y=+D.seasons[R.s[i]].slice(0,4)+1,b=D.birth[p];if(ax==='a'&&b==null)continue;r.push({i,x:ax==='s'?y:y+.1-b,v:val(i,k),e:NQ[sure()]*sdv(i,k)})}return r});
+ const S=picks.map(p=>{const r=[];for(let i=0;i<N;i++)if(R.p[i]===p&&(mode()!=='p'||R.m[i]>=D.minPlayoff)){const y=+D.seasons[R.s[i]].slice(0,4)+1,b=D.birth[p];if(ax==='a'&&b==null)continue;r.push({i,x:ax==='s'?y:y+.1-b,v:val(i,k),e:zz()*sdv(i,k)})}return r});
  const all=S.flat();if(!all.length){el.innerHTML='';return}
  let x0=Math.min(...all.map(d=>d.x)),x1=Math.max(...all.map(d=>d.x));if(x1-x0<4){x0-=2;x1+=2}
  let y0=Math.min(0,...all.map(d=>d.v-d.e)),y1=Math.max(4,...all.map(d=>d.v+d.e));y0=Math.floor(y0/2)*2;y1=Math.ceil(y1/2)*2;
@@ -190,30 +249,33 @@ const tip=(e,t)=>{const b=$('tip');if(!t){b.style.display='none';return}b.innerH
 $('chart').onpointermove=e=>{const r=$('chart').getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;let m=null,dm=1600;for(const p of pts){const d=(p.x-x)**2+(p.y-y)**2;if(d<dm){dm=d;m=p}}
  tip(e,m&&`<b>${esc(D.players[R.p[m.i]])}</b>, ${D.seasons[R.s[m.i]]} ${esc(R.t[m.i])}<br>Total ${sg(val(m.i,'t'))} ± ${sdv(m.i,'t').toFixed(1)}<br>Offence ${sg(val(m.i,'o'))}, defence ${sg(val(m.i,'d'))}<br>${num(R.n[m.i])} regular${R.m[m.i]?`, ${num(R.m[m.i])} playoff`:''} possessions`)};
 $('chart').onpointerleave=e=>tip(e);
-$('list').onpointermove=e=>{const b=e.target.closest('.bars');tip(e,b&&esc(b.dataset.t))};$('list').onpointerleave=e=>tip(e);
-const save=()=>store.set({v:D.version,bits:D.switches.length,want:$('season').value==='all'?'all':D.seasons[$('season').value],games:want,wt:$('wt').value,sort:$('sort').value,code,ids:picks.map(p=>D.ids[p]),season:$('season').value,by:$('by').value});
+const shownAs=()=>D.seasons[view()]??view();
+const save=()=>store.set({v:D.version,bits:D.switches.length,want:shownAs(),games:want,wt:$('wt').value,low:$('low').value,sort,team:$('team').value,code,ids:picks.map(p=>D.ids[p])});
 const all=()=>{if(!D)return;list();moved();chips();draw();save()};
-$('list').onclick=e=>{const b=e.target.closest('.row');if(!b)return;const p=R.p[b.dataset.i],j=picks.indexOf(p);j>=0?picks.splice(j,1):(picks.length>2&&picks.shift(),picks.push(p));const y=scrollY,i=b.dataset.i;all();scrollTo(0,y);$('list').querySelector(`[data-i="${i}"]`)?.focus({preventScroll:true})};
+$('list').onclick=e=>{const b=e.target.closest('tr');if(!b)return;const i=b.dataset.i,p=who(i),j=picks.indexOf(p);j>=0?picks.splice(j,1):(picks.length>2&&picks.shift(),picks.push(p));const y=scrollY,l=$('wrap').scrollLeft;all();scrollTo(0,y);$('wrap').scrollLeft=l;$('list').querySelector(`[data-i="${i}"] button`)?.focus({preventScroll:true})};
+$('head').onclick=e=>{const b=e.target.closest('button');if(!b)return;const id=b.dataset.c;sort={id,up:sort.id===id?!sort.up:TEXT.has(id)};shown=25;const l=$('wrap').scrollLeft;all();$('wrap').scrollLeft=l;$('head').querySelector(`[data-c="${id}"]`)?.focus({preventScroll:true})};
 $('chips').onclick=e=>{const p=e.target.dataset.p;if(p!=null){picks=picks.filter(q=>q!=p);all();($('chips').querySelector('button')||$('axis')).focus({preventScroll:true})}};
 $('adj').onchange=e=>{const i=+e.target.id.slice(2);code=e.target.checked?code|1<<i:code&~(1<<i);all()};
 $('reset').onclick=()=>{code=FULL;V.switches.forEach((a,i)=>$('sw'+i).checked=true);all()};
-for(const i of['season','by','min','wt','sort'])$(i).onchange=()=>{shown=25;all()};
+for(const i of['min','wt','low','team'])$(i).onchange=()=>{shown=25;all()};
+$('season').onchange=()=>{shown=25;sort=null;all()};
 $('set').onchange=()=>{want=$('set').value;shown=25;all()};
 $('q').oninput=()=>{if(!D)return;shown=25;list()};$('morebtn').onclick=()=>{shown+=50;list()};
 $('axis').onchange=$('what').onchange=draw;
 function show(name,was={}){
- D=window.DATA[name];R=D.rows;F=D.findings;V=F.versions[name];N=R.p.length;FULL=2**D.switches.length-1;P0=D.players.map(plain);code=FULL;
+ D=window.DATA[name];R=D.rows;C=D.careers;F=D.findings;V=F.versions[name];N=R.p.length;FULL=2**D.switches.length-1;P0=D.players.map(plain);code=FULL;
  maxN=[];maxM=[];for(let i=0;i<N;i++){const s=R.s[i];maxN[s]=Math.max(maxN[s]||0,R.n[i]);maxM[s]=Math.max(maxM[s]||0,R.m[i])}
- $('season').innerHTML='<option value="all">All seasons</option>'+D.seasons.map((s,i)=>`<option value="${i}">${s}</option>`).reverse().join('');
+ $('season').innerHTML='<option value="career">Careers</option><option value="all">All seasons</option>'+D.seasons.map((s,i)=>`<option value="${i}">${s}</option>`).reverse().join('');
  $('adj').innerHTML=V.switches.map((a,i)=>`<label class="adj"><div><strong>${esc(a.name)}</strong><span>${esc(a.why)}</span><em>${esc(a.worth)}</em></div><input type="checkbox" role="switch" id="sw${i}"></label>`).join('')
   +F.always.map(a=>`<div class="adj" style="cursor:default"><div><strong>${esc(a.name)}</strong><span>${esc(a.why)}</span></div><span>Always</span></div>`).join('');
  $('hh').textContent=V.headline.title;$('hp').textContent=V.headline.text;$('hn').textContent=V.headline.note;
  const m=Math.max(...V.methods.map(x=>x.value));$('hb').innerHTML=V.methods.map(x=>`<div>${esc(x.name)}</div><div class="t${x.best?' hi':''}"><i style="width:${x.value/m*78}%"></i>${Math.round(x.value).toLocaleString('en-US')}</div>`).join('');
  for(const k of['kept','parked'])$(k).innerHTML=F[k].map(x=>`<div class="idea"><b>${esc(x.name)}</b><span>${esc(x.text)}</span></div>`).join('');
- {const w=was.want==='all'?'all':String(D.seasons.indexOf(was.want));$('season').value=[...$('season').options].some(o=>o.value===w)?w:String(D.seasons.length-1)}
+ {const w=['all','career'].includes(was.want)?was.want:String(D.seasons.indexOf(was.want));$('season').value=[...$('season').options].some(o=>o.value===w)?w:String(D.seasons.length-1)}
  if(Number.isInteger(was.code)&&was.code>=0)code=was.bits===5&&FULL>31?was.code|32:was.code&FULL;
  V.switches.forEach((a,i)=>$('sw'+i).checked=!!(code>>i&1));
  picks=(Array.isArray(was.ids)?was.ids.map(n=>D.ids.indexOf(n)):F.start.map(n=>D.players.indexOf(n))).filter(p=>p>=0).slice(0,3);
+ sort=was.sort&&typeof was.sort.id==='string'?{id:was.sort.id,up:!!was.sort.up}:null;$('team').innerHTML=/^[A-Z]{3}$/.test(was.team||'')?`<option>${was.team}</option>`:'';
  shown=25;all();
 }
 function load(name,was){
@@ -222,8 +284,8 @@ function load(name,was){
  e.onload=()=>{if($('ver').value===name)show(name,was)};
  e.onerror=()=>{e.remove();$('ver').value='tracking';show('tracking',{...was,v:'tracking'});$('sub').textContent='The other version could not be loaded, so this is the one with tracking data. '+$('sub').textContent};document.head.append(e);
 }
-$('ver').onchange=()=>load($('ver').value,D?{ids:picks.map(p=>D.ids[p]),want:$('season').value==='all'?'all':D.seasons[$('season').value],code,bits:D.switches.length}:{});
-const was=store.get();if(['t','o','d'].includes(was.by))$('by').value=was.by;if(['p','r','b'].includes(was.games))want=was.games;for(const i of['wt','sort'])if([...$(i).options].some(o=>o.value===was[i]))$(i).value=was[i];
+$('ver').onchange=()=>load($('ver').value,D?{ids:picks.map(p=>D.ids[p]),want:shownAs(),sort,team:$('team').value,code,bits:D.switches.length}:{});
+const was=store.get();if(['p','r','b'].includes(was.games))want=was.games;for(const i of['wt','low'])if([...$(i).options].some(o=>o.value===was[i]))$(i).value=was[i];
 if(was.v==='box')$('ver').value='box';
 load($('ver').value,was);
 const ro=new ResizeObserver(()=>D&&draw());ro.observe($('chart'));

@@ -1,0 +1,234 @@
+"""Career ratings: one line per player instead of one per season.
+
+A career average is his season ratings weighted by how much he played, which
+under the model is already the best estimate there is: the seasons were fitted
+together, not one at a time. What does need care is the +/-. A player's seasons
+share a prior, box weights and each other's evidence, so their errors move
+together and do not average out the way independent ones would. The exact
+covariance between every pair of his seasons is worked out here.
+
+Three questions, three numbers:
+
+    average    how good was he, per 100 possessions, over everything he played?
+    peak       the same over his best five years in a row
+    wins       how much was it all worth, compared with giving those minutes
+               to the ninth or tenth man of an average team?
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+import pandas as pd
+
+from .config import season_end_year
+from .evaluate import PLAYOFF_SCALE, PLAYOFF_LIFT, PLAYOFF_LIFT_SE, Prepared, playoff_ratings
+from .model import Fit
+
+# Measured on 1996-97..2025-26. Players 240th to 300th in playing time, the
+# ninth and tenth men, average -1.7 on offence and -0.1 on defence. A team
+# wins 3.1% more often per point of margin.
+REPLACEMENT = (-1.75, -0.25)
+POINTS_PER_WIN = 32.0
+PEAK_YEARS = 5
+MIN_CAREER = 5000           # possessions, to be listed
+METRICS = ("orapm", "drapm", "rapm")
+
+
+@dataclass
+class Span:
+    """Which seasons count, and for how much. One row per player."""
+
+    pids: np.ndarray
+    n: np.ndarray            # (players, seasons) regular-season possessions
+    m: np.ndarray            # playoff possessions
+    index: list[np.ndarray]  # per season: column of each real player here, in pids order
+
+    def weights(self) -> tuple[np.ndarray, np.ndarray]:
+        """Regular and playoff weights, each summing to one.
+
+        Someone with no playoffs gets his regular weights there: his playoff
+        level is then an estimate for the years he played.
+        """
+        share = lambda x: x / np.maximum(x.sum(1, keepdims=True), 1e-9)
+        w = share(np.where(self.n.sum(1, keepdims=True) > 0, self.n, self.m))
+        return w, np.where(self.m.sum(1, keepdims=True) > 0, share(self.m), w)
+
+
+def possessions(pr: Prepared) -> Span:
+    pids = np.unique(np.concatenate([s.pids[:s.n_real] for s in pr.seasons]))
+    n, m, index = np.zeros((len(pids), len(pr.seasons))), np.zeros((len(pids), len(pr.seasons))), []
+    for t, s in enumerate(pr.seasons):
+        at = np.searchsorted(pids, s.pids[:s.n_real])
+        count = lambda rows: (np.bincount(s.off[rows].ravel(), minlength=s.n_real)
+                              + np.bincount(s.deff[rows].ravel(), minlength=s.n_real)) / 2
+        n[at, t], m[at, t] = count(~s.playoffs), count(s.playoffs)
+        index.append(at)
+    return Span(pids, n, m, index)
+
+
+def season_parts(pr: Prepared, f: Fit, span: Span) -> np.ndarray:
+    """(players, seasons, 4): offence, defence, and what the playoffs add to each."""
+    out = np.zeros((len(span.pids), len(pr.seasons), 4))
+    extra = playoff_ratings(pr, f)
+    for t, s in enumerate(pr.seasons):
+        k, at = s.n_real, span.index[t]
+        o, d = f.off[s.season][:k], f.deff[s.season][:k]
+        lo = np.average(o, weights=np.bincount(s.off.ravel(), minlength=k))
+        ld = np.average(d, weights=np.bincount(s.deff.ravel(), minlength=k))
+        out[at, t] = np.column_stack([o - lo, d - ld, extra[s.season][0] - o,
+                                      extra[s.season][1] - d])
+    return out
+
+
+def peak_span(pr: Prepared, span: Span, parts: np.ndarray, years: int = PEAK_YEARS) -> Span:
+    """Each player's best ``years`` in a row: the stretch worth most over a
+    replacement, so neither a hot half-season nor a long decline wins."""
+    ends = np.array([season_end_year(s.season) for s in pr.seasons])
+    worth = span.n * (parts[:, :, 0] + parts[:, :, 1] - sum(REPLACEMENT))
+    windows = np.array([(ends >= y) & (ends < y + years)
+                        for y in range(ends[0], max(ends[0], ends[-1] - years + 1) + 1)])
+    best = windows[(worth @ windows.T.astype(float)).argmax(1)]
+    return Span(span.pids, span.n * best, span.m * best, span.index)
+
+
+def combine_seasons(span: Span, parts: np.ndarray) -> np.ndarray:
+    """(players, 4): regular offence and defence, then what turns them into the
+    playoff level: playoff form plus having been better or worse in the years
+    he was in the playoffs."""
+    w, v = span.weights()
+    reg = np.einsum("pt,ptk->pk", w, parts[:, :, :2])
+    po = np.einsum("pt,ptk->pk", v, parts[:, :, :2] + parts[:, :, 2:])
+    return np.hstack([reg, po - reg])
+
+
+def career_variances(pr: Prepared, f: Fit, spans: list[Span]) -> list[np.ndarray]:
+    """For each span (3, 3, players), laid out like ``evaluate.uncertainty``:
+    offence, defence, total x regular variance, covariance, playoff-part variance."""
+    if f.links is None:
+        raise ValueError("fit_model(..., want_cov='careers') is needed for career errors")
+    P = len(spans[0].pids)
+    # rows of ``a``: how one season's (O, D, twin O, twin D) enter the four
+    # career numbers (regular O, regular D, playoff O, playoff D)
+    W = [sp.weights() for sp in spans]
+    total = [np.zeros((P, 4, 4)) for _ in spans]
+    seasons = pr.seasons
+    centre = []
+    for s in seasons:
+        k = s.n_real
+        centre.append((np.bincount(s.off.ravel(), minlength=k) / s.off.size,
+                       np.bincount(s.deff.ravel(), minlength=k) / s.deff.size))
+
+    def take(t):
+        s = seasons[t]
+        q = len(s.pids)
+        real = np.arange(s.n_real)
+        ix = np.column_stack([real, q + real, s.twin, q + s.twin])
+        return ix, s.twin >= 0
+
+    ratio = f.links.ratio
+    for t, u, C in f.links.pairs():
+        s, z = seasons[t], seasons[u]
+        both, a, b = np.intersect1d(s.pids[:s.n_real], z.pids[:z.n_real], return_indices=True)
+        if not len(both):
+            continue
+        C = 1e4 * C * ratio[t][:, None] * ratio[u][None]
+        q, r = len(s.pids), len(z.pids)
+        # every rating is relative to its season's average, itself uncertain
+        C[:s.n_real] -= centre[t][0] @ C[:s.n_real]
+        C[q:q + s.n_real] -= centre[t][1] @ C[q:q + s.n_real]
+        C[:, :z.n_real] -= (C[:, :z.n_real] @ centre[u][0])[:, None]
+        C[:, r:r + z.n_real] -= (C[:, r:r + z.n_real] @ centre[u][1])[:, None]
+        (ix, has), (jx, haz) = take(t), take(u)
+        E = C[ix[a][:, :, None], jx[b][:, None, :]]            # (players, 4, 4)
+        E[~has[a], 2:] = 0
+        E[~haz[b], :, 2:] = 0
+        at = np.searchsorted(spans[0].pids, both)
+        for (w, v), out in zip(W, total):
+            A, B = np.zeros((len(both), 4, 4)), np.zeros((len(both), 4, 4))
+            for M, i in ((A, t), (B, u)):
+                for x in (0, 1):
+                    M[:, x, x] = w[at, i]
+                    M[:, 2 + x, x] = M[:, 2 + x, 2 + x] = v[at, i]
+            E2 = A @ E @ B.transpose(0, 2, 1)
+            out[at] += E2 if t == u else E2 + E2.transpose(0, 2, 1)
+
+    result = []
+    S = np.diag(f.hyper.cov()) * PLAYOFF_SCALE * 1e4
+    for sp, (w, v), T in zip(spans, W, total):
+        star = np.zeros(P)
+        for t, s in enumerate(seasons):
+            star[sp.index[t]] += v[sp.index[t], t] * f.edge[s.season]
+        never = sp.m.sum(1) == 0
+        for x in (0, 1):
+            T[:, 2 + x, 2 + x] += (PLAYOFF_LIFT_SE[x] * star) ** 2 + never * S[x]
+        # from (regular, playoff) to (regular, difference)
+        J = np.eye(4)
+        J[2, 0] = J[3, 1] = -1
+        T = J @ T @ J.T
+        V = np.empty((3, 3, P))
+        for i, c in enumerate(np.array([[1, 0], [0, 1], [1, 1]], float)):
+            reg, dif = np.r_[c, 0, 0], np.r_[0, 0, c]
+            V[i] = [np.einsum("a,pab,b->p", x, T, y)
+                    for x, y in ((reg, reg), (reg, dif), (dif, dif))]
+        result.append(V)
+    return result
+
+
+def total_weights(n, m, games: str) -> tuple[np.ndarray, np.ndarray]:
+    """Wins above replacement = a * regular rating + b * playoff difference + const."""
+    unit = 1 / (100 * POINTS_PER_WIN)
+    n, m = np.asarray(n) * unit, np.asarray(m) * unit
+    return {"regular": (n, 0 * m), "playoffs": (m, m), "both": (n + m, m)}[games]
+
+
+def career_table(pr: Prepared, f: Fit, names: dict[int, str], began: dict[int, int],
+                 teams: pd.DataFrame) -> pd.DataFrame:
+    """One row per player and ``span`` (career, peak)."""
+    span = possessions(pr)
+    parts = season_parts(pr, f, span)
+    peak = peak_span(pr, span, parts)
+    frames = []
+    label = np.array([s.season for s in pr.seasons])
+    first_year = season_end_year(label[0])
+    for kind, sp, V in zip(("career", "peak"), (span, peak),
+                           career_variances(pr, f, [span, peak])):
+        c = combine_seasons(sp, parts)
+        played = sp.n + sp.m > 0
+        first, last = played.argmax(1), played.shape[1] - 1 - played[:, ::-1].argmax(1)
+        out = pd.DataFrame({
+            "span": kind, "player_id": sp.pids,
+            "player": [names.get(int(p), f"Player {p}") for p in sp.pids],
+            "from": label[first], "to": label[last], "seasons": played.sum(1),
+            "playoff_seasons": (sp.m > 0).sum(1),
+            # part of his career is older than the data
+            "cut_short": [began.get(int(p), 9999) < first_year for p in sp.pids],
+            "poss": sp.n.sum(1), "playoff_poss": sp.m.sum(1),
+        })
+        po = c[:, :2] + c[:, 2:]
+        for i, name in enumerate(METRICS):
+            reg = c[:, :2].sum(1) if i == 2 else c[:, i]
+            lev = po.sum(1) if i == 2 else po[:, i]
+            out[name], out[f"playoff_{name}"] = reg, lev
+            out[f"{name}_sd"] = np.sqrt(V[i, 0])
+            out[f"playoff_{name}_sd"] = np.sqrt(V[i, 0] + 2 * V[i, 1] + V[i, 2])
+            out[f"playoff_{name}_cov"] = V[i, 0] + V[i, 1]
+        frames.append(out[sp.n.sum(1) + sp.m.sum(1) > 0])
+    out = pd.concat(frames, ignore_index=True)
+    return out.merge(teams, on="player_id", how="left")
+
+
+def wins(c: pd.DataFrame, games: str = "both") -> pd.DataFrame:
+    """Career wins above replacement, as orapm/drapm/rapm columns with sds."""
+    a, b = total_weights(c["poss"], c["playoff_poss"], games)
+    out = c.copy()
+    for i, name in enumerate(METRICS):
+        reg, dif = c[name], c[f"playoff_{name}"] - c[name]
+        v0 = c[f"{name}_sd"] ** 2
+        v1 = c[f"playoff_{name}_cov"] - v0
+        v2 = c[f"playoff_{name}_sd"] ** 2 - v0 - 2 * v1
+        level = sum(REPLACEMENT) if i == 2 else REPLACEMENT[i]
+        out[name] = a * (reg - level) + b * dif
+        out[f"{name}_sd"] = np.sqrt(a ** 2 * v0 + 2 * a * b * v1 + b ** 2 * v2)
+    return out

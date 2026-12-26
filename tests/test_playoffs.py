@@ -7,8 +7,8 @@ import pytest
 from fablerapm.boxprior import FEATURES, TRACKED, build_history, features
 from fablerapm.dataset import FIXED, Season, fixed_effects, moments
 from fablerapm.evaluate import (
-    STAR_BOOST, fit_model, plain, playoff_ratings, playoff_results, predict,
-    prepare, stardom, uncertainty,
+    PLAYOFF_LIFT, fit_model, plain, playoff_ratings, playoff_results, predict,
+    prepare, edge, uncertainty,
 )
 from fablerapm.model import Hyper
 
@@ -121,28 +121,25 @@ def test_a_playoff_riser_is_found(league):
     assert np.mean((y - full) ** 2) < np.mean((y - none) ** 2)
 
 
-def test_star_boost_goes_to_the_best_regulars_only():
-    total = np.arange(60.0)
-    time = np.full(60, 1000.0)
-    time[59] = 10                       # best rating, never plays
-    q = stardom(total, time)
-    assert q[59] == 0
-    assert (q[49:59] == 1).all() and (q[:29] == 0).all()
-    assert (np.diff(q[29:50]) >= 0).all()
+def test_playoff_lift_grows_with_the_rating():
+    q = edge(np.array([-3.0, 0.0, 4.0, 8.0]), np.array([1.0, 1.0, 1.0, 1.0]))
+    np.testing.assert_allclose(q, [0, 0, 1.75, 5.75])         # the average is 2.25
+    # the average is over playing time, so a star who never plays moves nothing
+    np.testing.assert_allclose(edge(np.array([1.0, 50.0]), np.array([1.0, 0.0])), [0, 49])
 
 
-def test_playoff_rating_adds_the_boost(league):
+def test_playoff_rating_adds_the_lift(league):
     pr, _ = league
     f = fit_model(pr, Hyper(4, 4, 0, 0.9, 0.9), overlap=0.0, luck=None)
     s = pr.seasons[0]
     n = s.n_real
     o, d = playoff_ratings(pr, f)[s.season]
-    q, k = f.stardom[s.season], s.twin
+    q, k = f.edge[s.season], s.twin
     has = k >= 0
     # whoever played in the playoffs: exactly regular self plus twin
     np.testing.assert_allclose(o[has], (f.off[s.season][:n] + f.off[s.season][k])[has])
     np.testing.assert_allclose(d[has], (f.deff[s.season][:n] + f.deff[s.season][k])[has])
-    assert q.max() == 1 and STAR_BOOST[0] > 0
+    assert q.max() > 0 and PLAYOFF_LIFT[0] > 0
 
 
 def test_uncertainty_matches_brute_force(league):
@@ -154,7 +151,7 @@ def test_uncertainty_matches_brute_force(league):
     F = f.cov[s.season] * 1e4
     w_o = np.bincount(s.off.ravel(), minlength=n) / s.off.size
     w_d = np.bincount(s.deff.ravel(), minlength=n) / s.deff.size
-    from fablerapm.evaluate import STAR_BOOST_SE
+    from fablerapm.evaluate import PLAYOFF_LIFT_SE
     for j in (0, 7, 23):
         assert s.twin[j] >= 0
         reg = np.zeros((2, 2 * P))                  # his centred offence and defence
@@ -163,8 +160,8 @@ def test_uncertainty_matches_brute_force(league):
         reg[1, P:P + n] -= w_d
         two = np.zeros((2, 2 * P))
         two[0, s.twin[j]], two[1, P + s.twin[j]] = 1, 1
-        q = f.stardom[s.season][j] ** 2
-        b = [STAR_BOOST_SE[0] ** 2 * q, STAR_BOOST_SE[1] ** 2 * q]
+        q = f.edge[s.season][j] ** 2
+        b = [PLAYOFF_LIFT_SE[0] ** 2 * q, PLAYOFF_LIFT_SE[1] ** 2 * q]
         for m, pick, extra in ((0, [1, 0], b[0]), (1, [0, 1], b[1]), (2, [1, 1], sum(b))):
             a, c = np.array(pick) @ reg, np.array(pick) @ two
             np.testing.assert_allclose(V[m, :, j], [a @ F @ a, a @ F @ c, c @ F @ c + extra],

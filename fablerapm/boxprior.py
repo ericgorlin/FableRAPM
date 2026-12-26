@@ -138,6 +138,18 @@ def read_bio(roster_dir: Path) -> pd.DataFrame:
     return r.groupby("player_id")["birth"].last().reset_index()
 
 
+def read_debuts(roster_dir: Path) -> dict[int, int]:
+    """player_id -> end year of his first NBA season, going by the years of
+    experience on his rosters. Reaches back before the play-by-play does."""
+    out: dict[int, int] = {}
+    for f in sorted(roster_dir.glob("*.csv")) if roster_dir.exists() else []:
+        r = pd.read_csv(f, usecols=["player_id", "season", "exp"])
+        exp = pd.to_numeric(r["exp"].replace("R", 0), errors="coerce")
+        for p, y in zip(r["player_id"][exp.notna()], (r["season"] - exp)[exp.notna()]):
+            out[int(p)] = min(out.get(int(p), 9999), int(y))
+    return out
+
+
 def _tracked_score(h: PlayerHistory, j: int, near, wt) -> np.ndarray:
     """Shrunken z-score of one tracking stat; 0 (average) where unrecorded."""
     have = [u for u in near if h.minutes[u, :, j].sum() > 0]

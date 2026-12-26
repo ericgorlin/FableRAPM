@@ -5,6 +5,7 @@
     fablerapm validate   check the parse against official NBA box scores
     fablerapm fit        fit the model, write data/results/ratings_*.csv
     fablerapm top        best players of a season (--games both, --lower-bound 10)
+    fablerapm careers    best careers: average, best five years, or wins added
     fablerapm player     one player's career
     fablerapm matchup    what two lineups should do to each other
     fablerapm evaluate   compare rating methods on games they never saw
@@ -163,8 +164,8 @@ def _leaders(r: pd.DataFrame, n: int, min_poss: float | None = None, by: str = "
         out[f"{by}_floor"] = r[f"{by}_floor"]
     out["poss"], out["playoff poss"] = r["poss"], r["po"]
     if games == "playoffs":
-        out["regular"] = r["rapm"] - r["playoff_record"] - r["star_boost"]
-        out["star gain"] = r["star_boost"].map("{:+.1f}".format)
+        out["regular"] = r["rapm"] - r["playoff_record"] - r["playoff_lift"]
+        out["usual gain"] = r["playoff_lift"].map("{:+.1f}".format)
         out["own record"] = r["playoff_record"].map("{:+.1f}".format)
         out["team result"] = [f"{x:+.1f} +/- {e:.1f}" for x, e in
                                  zip(r["playoff_result"], r["playoff_result_se"])]
@@ -188,10 +189,48 @@ def cmd_top(a) -> int:
     _show(_leaders(by, a.n, a.min_poss, col, a.games, a.playoff_weight / 100,
                    1 - a.lower_bound / 100 if a.lower_bound else None))
     if a.games == "playoffs":
-        print("\ntotal = regular season level + the usual playoff gain for a star + his own\n"
+        print("\ntotal = regular season level + the usual playoff gain for someone that good + his own\n"
               "playoff record, this year's and others'.\n"
               "team result: how much better or worse than expected his team did with him on\n"
               "the floor, per 100 possessions. Mostly luck.")
+    return 0
+
+
+def cmd_careers(a) -> int:
+    from .careers import MIN_CAREER, wins
+    from .ratings import load_careers, mixed
+    c = load_careers(a.data_dir, a.version)
+    least = MIN_CAREER if a.min_poss is None else a.min_poss
+    weight = {"regular": 0.0, "both": a.playoff_weight / 100, "playoffs": 1.0}[a.games]
+    sure = 1 - a.lower_bound / 100 if a.lower_bound else None
+    every, peak = (c[c["span"] == k].set_index("player_id") for k in ("career", "peak"))
+    poss = every["playoff_poss"] if a.games == "playoffs" else every["poss"] + every["playoff_poss"]
+    if a.games == "playoffs":
+        least = 1000 if a.min_poss is None else a.min_poss
+    views = {"average": mixed(every, weight, sure), "peak": mixed(peak, weight, sure),
+             "wins": mixed(wins(every, a.games), 0.0, sure)}
+    col = "rapm_floor" if sure else "rapm"
+    top = views[a.rank].loc[lambda x: poss.reindex(x.index) >= least]
+    ids = top.sort_values(col, ascending=False).head(a.n).index
+    avg, best, won = (views[k].loc[ids] for k in ("average", "peak", "wins"))
+    pm = lambda x, d: [f"{v:.{d}f} +/- {s:.{d}f}" for v, s in zip(x["rapm"], x["rapm_sd"])]
+    out = pd.DataFrame({
+        "#": range(1, len(ids) + 1), "player": avg["player"],
+        "years": [f"{'...' if cut else ''}{x[:4]}-{y[-2:]}" for cut, x, y in
+                  zip(avg["cut_short"], avg["from"], avg["to"])],
+        "off": avg["orapm"], "def": avg["drapm"], "average": pm(avg, 1),
+        "best 5 years": pm(best, 1), "when": [f"{x[:4]}-{y[-2:]}" for x, y in
+                                               zip(best["from"], best["to"])],
+        "wins": pm(won, 0), "poss": avg["poss"].astype(int),
+        "playoff poss": avg["playoff_poss"].astype(int)})
+    if sure:
+        out.insert(3, f"{a.lower_bound:g}% lower bound", views[a.rank].loc[ids, col])
+    _show(out)
+    print("\naverage, best 5 years: points per 100 possessions better than an average player.\n"
+          "wins: added over the ninth or tenth man of an average team, "
+          + {"regular": "regular season.", "playoffs": "playoffs.",
+             "both": "regular season plus playoffs."}[a.games]
+          + "\n...: his career began before these data do.")
     return 0
 
 
@@ -327,7 +366,15 @@ def main(argv=None) -> int:
     match = add("matchup", cmd_matchup)
     match.add_argument("lineup", help='"A, B, C, D, E"; add @2015-16 to pick a season')
     match.add_argument("versus", nargs="?")
-    for p in (top, player, match):
+    careers = add("careers", cmd_careers)
+    careers.add_argument("-n", type=int, default=20)
+    careers.add_argument("--rank", choices=["average", "peak", "wins"], default="wins")
+    careers.add_argument("--games", choices=["regular", "both", "playoffs"], default="both")
+    careers.add_argument("--playoff-weight", type=float, default=50, metavar="PERCENT",
+                         help="how much the playoffs count in averages with --games both")
+    careers.add_argument("--lower-bound", type=float, default=None, metavar="PERCENT")
+    careers.add_argument("--min-poss", type=float, default=None)
+    for p in (top, careers, player, match):
         p.add_argument("--version", choices=["tracking", "box", "nobox"], default="tracking",
                        help=which + "; nobox is written by `fit --no-box`")
     p = add("evaluate", cmd_evaluate, True)

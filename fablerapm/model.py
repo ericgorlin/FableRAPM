@@ -155,8 +155,9 @@ class Fit:
     def_shift: dict[str, float] = field(default_factory=dict)  # see evaluate.fit_model
     # points per possession already explained by lineup overlap, one per row
     overlap: dict[str, np.ndarray] = field(default_factory=dict)
-    # 0..1 per real player: how much of the playoff star boost he gets
-    stardom: dict[str, np.ndarray] = field(default_factory=dict)
+    # points above average per real player: what his playoff lift is based on
+    edge: dict[str, np.ndarray] = field(default_factory=dict)
+    links: "Links | None" = None         # covariances between seasons, on request
 
 
 class _Chain:
@@ -315,12 +316,42 @@ class Solver:
         return out
 
 
+class Links:
+    """Posterior covariance between any two seasons, one pair at a time.
+
+    Follows from the block recursion: Cov(x_t, x_u) = -V_t Cov(x_{t+1}, x_u)
+    for t < u. All pairs together would not fit in memory.
+    """
+
+    def __init__(self, sv: Solver, blocks: list[Block], covs, slopes, H):
+        self.sv, self.covs, self.slopes = sv, covs, slopes
+        self.Hi = None if H is None else np.linalg.inv(H)
+        self.at = [np.r_[np.arange(len(b.pids)), len(ids) + np.arange(len(b.pids))]
+                   for b, ids in zip(blocks, sv.chain.ids)]
+        self.ratio = [np.ones(len(i)) for i in self.at]   # see combine()
+
+    def pairs(self):
+        """Yields (t, u, covariance) for t <= u, in per-possession units."""
+        for u in range(len(self.at) - 1, -1, -1):
+            C = self.covs[u][:, self.at[u]]
+            for t in range(u, -1, -1):
+                if t < u:
+                    C = -(self.sv.V[t] @ C)
+                out = C[self.at[t]]
+                if self.Hi is not None:
+                    out = out + self.slopes[t] @ self.Hi @ self.slopes[u].T
+                yield t, u, out
+
+
 BETA_SD = 0.03  # weak prior on box coefficients: 3 pts/100 per 1 sd of a stat
 
 
-def fit(blocks: list[Block], hyper: Hyper, want_cov: bool = False,
+def fit(blocks: list[Block], hyper: Hyper, want_cov: bool | str = False,
         loosen: dict[int, float] | None = None) -> Fit:
-    """Posterior means (and optionally covariances) given hyperparameters."""
+    """Posterior means (and optionally covariances) given hyperparameters.
+
+    ``want_cov="careers"`` also keeps what is needed to relate seasons.
+    """
     sv = Solver(blocks, hyper, loosen)
     use_box = blocks[0].Z is not None
     ll = -0.5 * (sum(b.m.n * np.log(b.sigma2) + b.m.yy / b.sigma2 for b in blocks)
@@ -360,6 +391,8 @@ def fit(blocks: list[Block], hyper: Hyper, want_cov: bool = False,
                 G = slopes[t]
                 c = c + G @ np.linalg.solve(H, G.T)
             out.cov[b.season] = c
+    if want_cov == "careers":
+        out.links = Links(sv, blocks, covs, slopes, H)
     return out
 
 
@@ -396,6 +429,8 @@ def combine(offence: Fit, defence: Fit) -> Fit:
         ratio = np.ones(2 * p)
         ratio[p:] = np.sqrt(np.diag(defence.cov[s])[p:] / np.diag(c)[p:])
         cov[s] = c * ratio[:, None] * ratio[None]
+        if offence.links is not None:
+            offence.links.ratio[offence.seasons.index(s)] = ratio
     return replace(offence, deff=defence.deff, box_def=defence.box_def, beta_def=defence.beta,
                    def_shift=defence.def_shift, cov=cov)
 

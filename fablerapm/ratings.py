@@ -13,12 +13,13 @@ from statistics import NormalDist
 import numpy as np
 import pandas as pd
 
-from .boxprior import FEATURES, FIRST_FULL_TRACKING, read_bio, read_tracking
+from .boxprior import FEATURES, FIRST_FULL_TRACKING, read_bio, read_debuts, read_tracking
 from .build import is_built, load_names
+from .careers import career_table
 from .config import FIRST_SEASON_END, season_end_year, season_str
 from .dataset import FIXED, N_FOLDS, Season, load_season
 from .evaluate import (
-    STAR_BOOST, Prepared, blocks_for, cv_lambda, fit_model, plain, playoff_ratings,
+    PLAYOFF_LIFT, Prepared, blocks_for, cv_lambda, fit_model, plain, playoff_ratings,
     playoff_results, prepare, ridge, uncertainty,
 )
 from .model import Fit, Hyper, optimise
@@ -97,6 +98,23 @@ def first_seasons(data_dir: Path) -> dict[int, int]:
     return out
 
 
+def debuts(data_dir: Path) -> dict[int, int]:
+    """First NBA season (end year), from rosters or else from the games."""
+    seen, listed = first_seasons(data_dir), read_debuts(data_dir / "raw" / "rosters")
+    return {p: min(y, listed.get(p, y)) for p, y in seen.items()}
+
+
+def main_teams(ratings: pd.DataFrame) -> pd.DataFrame:
+    """player_id -> the team he played most for, and all of them in order."""
+    r = ratings.assign(n=ratings["off_poss"] + ratings["def_poss"])
+    r = r[r["n"] > 0]
+    by = r.groupby(["player_id", "team"])["n"].sum().reset_index().sort_values("n", kind="stable")
+    return pd.DataFrame({
+        "team": by.groupby("player_id")["team"].last(),
+        "teams": r.groupby("player_id")["team"].agg(lambda t: " ".join(dict.fromkeys(t))),
+    }).reset_index()
+
+
 def _centred(off, deff, cov, w_o, w_d):
     """Express ratings relative to the average player on the floor.
 
@@ -136,7 +154,7 @@ def table(pr: Prepared, f: Fit, names: dict[int, str], draws: int = 4000,
         po_o, po_d = in_playoffs[s.season][0] - level_o, in_playoffs[s.season][1] - level_d
         V = spread[s.season]
         po_var = V[:, 0] + 2 * V[:, 1] + V[:, 2]
-        boost = STAR_BOOST[0] * f.stardom[s.season], STAR_BOOST[1] * f.stardom[s.season]
+        boost = PLAYOFF_LIFT[0] * f.edge[s.season], PLAYOFF_LIFT[1] * f.edge[s.season]
         var_o, var_d = np.diag(cov)[:p], np.diag(cov)[p:]
         cod = np.diag(cov[:p, p:])
         cov_sum = cov[:p, :p] + cov[p:, p:] + cov[:p, p:] + cov[p:, :p]
@@ -187,7 +205,7 @@ def table(pr: Prepared, f: Fit, names: dict[int, str], draws: int = 4000,
             # put a +/- on any mix of the two
             "playoff_orapm_cov": V[0, 0] + V[0, 1], "playoff_drapm_cov": V[1, 0] + V[1, 1],
             "playoff_rapm_cov": V[2, 0] + V[2, 1],
-            "star_boost": boost[0] + boost[1],
+            "playoff_lift": boost[0] + boost[1],
             "playoff_record": po_o + po_d - o - d - boost[0] - boost[1],
             "playoff_result": results[s.season][0], "playoff_result_se": results[s.season][1],
             "playoff_off_poss": np.bincount(s.off[s.playoffs].ravel(), minlength=p),
@@ -210,7 +228,7 @@ def fit_ratings(data_dir: Path, version: Version, seasons: list[str] | None = No
     hyper = LEARNED if box else LEARNED_NO_BOX
     if relearn:
         hyper, _ = optimise(blocks_for(pr, box=box), hyper, log=logger.info)
-    f = fit_model(pr, hyper, box=box, want_cov=True)
+    f = fit_model(pr, hyper, box=box, want_cov="careers")
     names = load_names(data_dir, seasons)
     ratings = table(pr, f, names)
     meta = {
@@ -233,6 +251,9 @@ def fit_ratings(data_dir: Path, version: Version, seasons: list[str] | None = No
     out.mkdir(parents=True, exist_ok=True)
     name = version.name if box else "nobox"
     ratings.to_csv(out / f"ratings_{name}.csv", index=False, float_format="%.3f",
+                   encoding="utf-8")
+    careers = career_table(pr, f, names, debuts(data_dir), main_teams(ratings))
+    careers.to_csv(out / f"careers_{name}.csv", index=False, float_format="%.3f",
                    encoding="utf-8")
     (out / f"model_{name}.json").write_text(json.dumps(meta, indent=1))
     return ratings, meta
@@ -277,6 +298,13 @@ def mixed(r: pd.DataFrame, weight: float, sure: float | None = None) -> pd.DataF
         if sure is not None:
             out[f"{m}_floor"] = out[m] - NormalDist().inv_cdf(sure) * out[f"{m}_sd"]
     return out
+
+
+def load_careers(data_dir: Path, version: str = "tracking") -> pd.DataFrame:
+    path = results_dir(data_dir) / f"careers_{version}.csv"
+    if not path.exists():
+        raise FileNotFoundError("No career ratings yet. Run `fablerapm fit` first.")
+    return pd.read_csv(path, encoding="utf-8")
 
 
 def load_ratings(data_dir: Path, version: str = "tracking") -> pd.DataFrame:

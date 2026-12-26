@@ -13,8 +13,8 @@
    "why": "They inform every rating like any other game. The general change in scoring there is allowed for, so nobody's rating drops just for playing in May."
   },
   {
-   "name": "Playoffs: stars gain more",
-   "why": "The ten best players are worth about 1.5 points more in the playoffs than their regular-season level, fading to nothing by the thirtieth. Measured on hidden playoff games."
+   "name": "Playoffs: good players gain more",
+   "why": "An above-average player gains about 13% of his rating in the playoffs, so +10 plays like +11.3. Measured on hidden playoff games."
   },
   {
    "name": "Playoffs: his own results",
@@ -32,7 +32,11 @@
   },
   {
    "name": "A separate playoff rating",
-   "text": "Stars gain about 1.5 points per 100 in the playoffs beyond their regular rating. A first pass finds the stars, a second applies the boost."
+   "text": "Good players gain about 13% of their rating in the playoffs. A first pass rates everyone, a second applies the gain. It used to be a bonus for the top 11 only, a line drawn by hand."
+  },
+  {
+   "name": "Career ratings",
+   "text": "All of a player's seasons, weighted by how much he played, with a ± that allows for his seasons sharing the same errors."
   },
   {
    "name": "Tracking stats, kept on a short leash",
@@ -47,18 +51,22 @@
    "text": "Replaces the original's tune command. How far to trust each source is estimated, not picked."
   },
   {
-   "name": "Overlap of high-usage scorers",
-   "text": "Real: eight standard errors from zero, and absent in simulated leagues without it. But small. It moves no regular by more than about a quarter of a point."
+   "name": "Only one ball",
+   "text": "Lineups that stack high scorers score less than the sum of their parts: eight standard errors from zero. What costs them is needing the ball, not being good. Stacking valuable players who don't is free. It moves no regular by more than about a quarter of a point."
   },
   {
    "name": "Forgiving three-point luck, on defence only",
    "text": "Doing it for offence too made stars look worse, probably because they help create their teammates' open shots."
+  },
+  {
+   "name": "Chemistry between pairs, not yet in the ratings",
+   "text": "Real on offence but small: a typical pair is worth about half a point more or less than its two players. Nothing on defence."
   }
  ],
  "parked": [
   {
    "name": "Running RAPM twice",
-   "text": "The original two-phase: fit, then refit toward the first answer. It reuses the same games, so it gives back noise along with signal. 13% worse than plain RAPM, or 0.6% better with every setting tuned."
+   "text": "The original two-phase: fit, then refit toward the first answer. More passes over the same games are like more epochs: they undo the shrinkage, for the lucky as much as the good. 13% worse than plain RAPM, or 0.6% better with everything tuned."
   },
   {
    "name": "Counting playoff games extra",

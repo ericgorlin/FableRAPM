@@ -59,6 +59,10 @@ fablerapm top ever --by def --version box
 ```
 
 ```bash
+fablerapm careers --version box
+```
+
+```bash
 fablerapm player steph curry
 ```
 
@@ -68,7 +72,7 @@ fablerapm matchup "Steph Curry@2016-17, Klay Thompson@2016-17, Durant@2016-17, I
 
 Open `explorer/index.html` for the interactive version (your own build lands in
 `data/results/explorer/`): the
-player list, career curves, and a switch for each adjustment. Every
+sortable tables of seasons and careers, career curves, and a switch for each adjustment. Every
 combination of switches is a real refit.
 
 To refresh the season in progress:
@@ -91,13 +95,18 @@ season:
 | `orapm_sd`, `drapm_sd`, `rapm_sd` | the ±. By the model's own reckoning, the true value is within it about two times in three |
 | `p_best` | chance he was the league's best that season, among regulars |
 | `playoff_orapm`, `playoff_drapm`, `playoff_rapm` and their `_sd` | his level in the playoffs. Not playoff results alone: what we would expect of him there, moved by how he has done |
-| `star_boost`, `playoff_record` | the two parts of that: the usual gain for a star, and his own playoff results |
+| `playoff_lift`, `playoff_record` | the two parts of that: the usual gain for someone that good, and his own playoff results |
 | `playoff_result`, `playoff_result_se` | how much better or worse than expected his team did with him on the floor in the playoffs. Mostly luck, as the error shows |
 | `playoff_..._cov` | how much error the regular and playoff ratings share, for putting a ± on a mix of the two |
 | `playoff_off_poss`, `playoff_def_poss` | playoff possessions that season (also included in `off_poss`, `def_poss`) |
 | `box_orapm`, `box_drapm` | the starting guess, before looking at lineups |
 | `plain_orapm`, `plain_drapm`, `plain_rapm` | ordinary single-season RAPM, for comparison |
 | `points_added` | rating times possessions played |
+
+`careers_tracking.csv` and `careers_box.csv` hold one row per player and `span`:
+`career` is everything he played in that version, `peak` his best five years in
+a row. The rating columns are the same, as possession-weighted averages. Wins
+added are worked out from them (`careers.wins`).
 
 `data/results/model_*.json` have the learned settings and box-score weights.
 
@@ -118,8 +127,8 @@ season:
    hindsight and the latest one can still shift.
 4. **Corrections** (`evaluate.fit_model`). Playing with a lead, opponents'
    three-point luck, and lineups with too many shot-takers.
-5. **Playoff rating** (`evaluate.playoff_ratings`). The league's best players
-   gain about 1.5 points in the playoffs beyond their regular rating. Everyone
+5. **Playoff rating** (`evaluate.playoff_ratings`). Above-average players
+   gain about 13% of their rating in the playoffs. Everyone
    also gets a personal adjustment from his own playoff possessions, trusted
    only as far as their number allows.
 

@@ -144,20 +144,19 @@ def with_response(pr: Prepared, ys: list[np.ndarray], use=None) -> Prepared:
 PLAYOFF_SCALE = 0.2
 
 
-# What the very best players gain in the playoffs beyond their regular rating,
-# in points per 100 (offence, defence). Measured on hidden playoff games: 4 SE
-# from zero in total. Deliberately a constant: letting the model learn it from
-# the games it is fitted on doubled it, because a rating and the playoff
-# possessions that helped produce it share the same luck.
-STAR_BOOST = (0.64, 0.86)
-STAR_BOOST_SE = (0.26, 0.26)
+# Good players gain in the playoffs beyond their regular rating: this much on
+# offence and on defence, per point of total rating above average. Nothing
+# happens to below-average players. Measured on hidden playoff games of thirty
+# seasons. Deliberately a constant: letting the model learn it from the games
+# it is fitted on doubled it, because a rating and the playoff possessions that
+# helped produce it share the same luck.
+PLAYOFF_LIFT = (0.065, 0.065)
+PLAYOFF_LIFT_SE = (0.036, 0.036)
 
 
-def stardom(total: np.ndarray, playing_time: np.ndarray) -> np.ndarray:
-    """1 for the ten best regulars, fading to 0 at the thirtieth."""
-    regular = playing_time > 0.35 * playing_time.max()
-    rank = np.argsort(np.argsort(-np.where(regular, total, -np.inf), kind="stable"))
-    return np.clip((30 - rank) / 20, 0, 1) * regular
+def edge(total: np.ndarray, playing_time: np.ndarray) -> np.ndarray:
+    """Points per 100 by which each player beats the average player on the floor."""
+    return np.maximum(total - np.average(total, weights=playing_time), 0.0)
 
 
 def _without_margin(m: Moments) -> Moments:
@@ -253,7 +252,7 @@ def overlap_shape(s: Season, Z: np.ndarray) -> np.ndarray:
 
 def fit_model(pr: Prepared, hyper: Hyper, box: bool = True, luck: Luck | None = DEFENCE,
               overlap: float = OVERLAP, margin: bool = True, hold: int | None = None,
-              idx: list[int] | None = None, want_cov: bool = False,
+              idx: list[int] | None = None, want_cov: bool | str = False,
               carry: float = CARRY) -> Fit:
     """The full recipe.
 
@@ -261,9 +260,9 @@ def fit_model(pr: Prepared, hyper: Hyper, box: bool = True, luck: Luck | None = 
     2. Rate offence on actual points.
     3. Rate defence with half of the opponents' three-point luck removed.
 
-    A first pass finds out who the stars are, because they raise their game in
-    the playoffs; the real fit then treats that boost as known, and a playoff
-    twin only has to explain how a player differs from others like him.
+    A first pass finds out how good everyone is, because good players raise
+    their game in the playoffs; the real fit then treats that lift as known, and
+    a playoff twin only has to explain how a player differs from others like him.
 
     ``margin=False`` leaves out the correction for playing with a lead.
     """
@@ -278,15 +277,15 @@ def fit_model(pr: Prepared, hyper: Hyper, box: bool = True, luck: Luck | None = 
     base = pr
     if lost:
         base = with_response(pr, [less(t, s.y) for t, s in enumerate(pr.seasons)], use)
-    # Phase one: who are the stars? Phase two knows what they gain in playoffs.
+    # Phase one: how good is everyone? Phase two knows what that adds in playoffs.
     first = fit(blocks_for(base, box, hold, idx, carry, margin), hyper)
     star, boost = {}, {}
     for t in use:
         s = pr.seasons[t]
         n = s.n_real
-        q = star[s.season] = stardom(first.off[s.season][:n] + first.deff[s.season][:n],
+        q = star[s.season] = edge(first.off[s.season][:n] + first.deff[s.season][:n],
                                      np.bincount(s.off.ravel(), minlength=n))
-        gain = (STAR_BOOST[0] * q[s.off].sum(1) - STAR_BOOST[1] * q[s.deff].sum(1)) / 100
+        gain = (PLAYOFF_LIFT[0] * q[s.off].sum(1) - PLAYOFF_LIFT[1] * q[s.deff].sum(1)) / 100
         boost[t] = np.where(s.playoffs, gain, 0.0)
     without = lambda t, y: less(t, y) - boost[t] if t in boost else y
     base = with_response(pr, [without(t, s.y) for t, s in enumerate(pr.seasons)], use)
@@ -295,7 +294,7 @@ def fit_model(pr: Prepared, hyper: Hyper, box: bool = True, luck: Luck | None = 
         ys = [without(t, response(s, luck, hold)) if t in use else s.y
               for t, s in enumerate(pr.seasons)]
         g = fit(blocks_for(with_response(pr, ys, use), box, hold, idx, carry, margin), hyper,
-                want_cov=want_cov)
+                want_cov=bool(want_cov))
         # each fit has its own arbitrary zero: put the defence on the first one's
         for t in use:
             s = pr.seasons[t]
@@ -310,9 +309,9 @@ def fit_model(pr: Prepared, hyper: Hyper, box: bool = True, luck: Luck | None = 
     for t in use:
         s = pr.seasons[t]
         has = s.twin >= 0
-        f.off[s.season][s.twin[has]] += STAR_BOOST[0] * star[s.season][has]
-        f.deff[s.season][s.twin[has]] += STAR_BOOST[1] * star[s.season][has]
-    f.stardom = star
+        f.off[s.season][s.twin[has]] += PLAYOFF_LIFT[0] * star[s.season][has]
+        f.deff[s.season][s.twin[has]] += PLAYOFF_LIFT[1] * star[s.season][has]
+    f.edge = star
     f.overlap = {pr.seasons[t].season: v for t, v in lost.items()}
     return f
 
@@ -329,23 +328,23 @@ def _records(pr: Prepared) -> dict[int, list[tuple[int, int, int]]]:
 def playoff_ratings(pr: Prepared, f: Fit) -> dict[str, tuple[np.ndarray, np.ndarray]]:
     """How good everybody is, or would be, in a playoff setting.
 
-    His regular rating, plus the star boost if he is one, plus what his own
+    His regular rating, plus the usual lift for someone that good, plus what his own
     playoff record adds. For someone who missed that season's playoffs the
     record comes from his nearest ones, faded by the years in between.
     """
     records, out = _records(pr), {}
     for s in pr.seasons:
-        n, q = s.n_real, f.stardom[s.season]
-        o = f.off[s.season][:n] + STAR_BOOST[0] * q
-        d = f.deff[s.season][:n] + STAR_BOOST[1] * q
+        n, q = s.n_real, f.edge[s.season]
+        o = f.off[s.season][:n] + PLAYOFF_LIFT[0] * q
+        d = f.deff[s.season][:n] + PLAYOFF_LIFT[1] * q
         for j, p in enumerate(s.pids[:n]):
             seen = records.get(int(p))
             if seen:
                 year, i, k = min(seen, key=lambda x: abs(x[0] - _end(s)))
                 gap, z = abs(year - _end(s)), pr.seasons[i]
-                then = f.stardom[z.season][np.flatnonzero(z.twin == k)[0]]
-                o[j] += f.hyper.rho_o ** gap * (f.off[z.season][k] - STAR_BOOST[0] * then)
-                d[j] += f.hyper.rho_d ** gap * (f.deff[z.season][k] - STAR_BOOST[1] * then)
+                then = f.edge[z.season][np.flatnonzero(z.twin == k)[0]]
+                o[j] += f.hyper.rho_o ** gap * (f.off[z.season][k] - PLAYOFF_LIFT[0] * then)
+                d[j] += f.hyper.rho_d ** gap * (f.deff[z.season][k] - PLAYOFF_LIFT[1] * then)
         out[s.season] = o, d
     return out
 
@@ -356,7 +355,7 @@ def playoff_results(pr: Prepared, f: Fit) -> dict[str, tuple[np.ndarray, np.ndar
     Net points per 100 possessions above what we would have expected of these
     ten players, and the standard error of that number. It belongs to the
     whole team with him out there, and most of it is luck, as the error shows.
-    Expectation is regular-season level plus the star boost: nobody's playoff
+    Expectation is regular-season level plus the usual lift: nobody's playoff
     record is used, since everyone's was learned from these same games.
     """
     out = {}
@@ -367,8 +366,8 @@ def playoff_results(pr: Prepared, f: Fit) -> dict[str, tuple[np.ndarray, np.ndar
         if len(rows):
             off, deff = f.off[s.season].copy(), f.deff[s.season].copy()
             has = s.twin >= 0
-            off[s.twin[has]] = STAR_BOOST[0] * f.stardom[s.season][has]
-            deff[s.twin[has]] = STAR_BOOST[1] * f.stardom[s.season][has]
+            off[s.twin[has]] = PLAYOFF_LIFT[0] * f.edge[s.season][has]
+            deff[s.twin[has]] = PLAYOFF_LIFT[1] * f.edge[s.season][has]
             r = 100 * (s.y[rows] - predict(s, rows, off, deff, f.fixed[s.season]))
             if f.overlap:
                 r = r - 100 * f.overlap[s.season][rows]
@@ -429,7 +428,7 @@ def uncertainty(pr: Prepared, f: Fit) -> dict[str, np.ndarray]:
             R = np.outer(fade, fade)
             v = R * late + (1 - R) * S
             V[:, 2, j] = v[0, 0], v[1, 1], v.sum()
-        boost = np.outer(np.square(STAR_BOOST_SE), np.square(f.stardom[s.season]))
+        boost = np.outer(np.square(PLAYOFF_LIFT_SE), np.square(f.edge[s.season]))
         V[0, 2] += boost[0]
         V[1, 2] += boost[1]
         V[2, 2] += boost.sum(0)
@@ -500,6 +499,7 @@ def project(pr: Prepared, f: Fit, t: int, past: list[int], hyper: Hyper, max_gap
     pids = pr.seasons[t].pids
     n = len(pids)
     uo, ud, known = np.zeros(n), np.zeros(n), np.zeros(n, bool)
+    played = np.full(n, 1e-9)
     box = f.beta is not None
     for i in reversed(past):
         s = pr.seasons[i]
@@ -512,14 +512,15 @@ def project(pr: Prepared, f: Fit, t: int, past: list[int], hyper: Hyper, max_gap
         a, b = a[new], b[new]
         bo = f.box_off[s.season][b] if box else 0.0
         bd = f.box_def[s.season][b] if box else 0.0
-        if f.stardom:       # the boost is re-applied below, for this year's stars
+        if f.edge:       # the lift is re-applied below, at this year's level
             gained = np.zeros(len(have))
             has = s.twin >= 0
-            gained[s.twin[has]] = f.stardom[s.season][has]
-            bo, bd = bo + STAR_BOOST[0] * gained[b], bd + STAR_BOOST[1] * gained[b]
+            gained[s.twin[has]] = f.edge[s.season][has]
+            bo, bd = bo + PLAYOFF_LIFT[0] * gained[b], bd + PLAYOFF_LIFT[1] * gained[b]
         uo[a] = hyper.rho_o ** gap * (f.off[s.season][b] - bo)
         ud[a] = hyper.rho_d ** gap * (f.deff[s.season][b] - bd)
         known[a] = True
+        played[a] += np.bincount(s.off.ravel(), minlength=len(s.pids))[b]
     if box:
         Z = features(pr.history, t, list(range(N_FOLDS)), pids, past, tracking=pr.tracking)
         k = Z.shape[1]
@@ -527,11 +528,11 @@ def project(pr: Prepared, f: Fit, t: int, past: list[int], hyper: Hyper, max_gap
         ud[pids > 0] += f.def_shift.get(pr.seasons[past[-1]].season, 0.0)
     s = pr.seasons[t]
     n = s.n_real
-    if f.stardom and len(pids) > n:
-        q = stardom(uo[:n] + ud[:n], known[:n].astype(float))
+    if f.edge and len(pids) > n:
+        q = edge(uo[:n] + ud[:n], played[:n])
         has = s.twin >= 0
-        uo[s.twin[has]] += STAR_BOOST[0] * q[has]
-        ud[s.twin[has]] += STAR_BOOST[1] * q[has]
+        uo[s.twin[has]] += PLAYOFF_LIFT[0] * q[has]
+        ud[s.twin[has]] += PLAYOFF_LIFT[1] * q[has]
     return uo, ud, known
 
 

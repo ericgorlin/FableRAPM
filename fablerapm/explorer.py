@@ -20,13 +20,17 @@ from pathlib import Path
 import numpy as np
 
 from .boxprior import CARRY
+from .careers import (
+    MIN_CAREER, PEAK_YEARS, POINTS_PER_WIN, REPLACEMENT, career_variances, combine_seasons, peak_span,
+    possessions, season_parts,
+)
 from .config import season_end_year
-from .evaluate import OVERLAP, STAR_BOOST, Prepared, fit_model, playoff_ratings, uncertainty
+from .evaluate import OVERLAP, PLAYOFF_LIFT, Prepared, fit_model, playoff_ratings, uncertainty
 from .luck import DEFENCE
 from .model import Hyper
 from .ratings import (
     LEARNED, LEARNED_NO_BOX, LEARNED_ONE_SEASON, LEARNED_ONE_SEASON_NO_BOX, VERSIONS, Version,
-    built_seasons, load_prepared, load_ratings, results_dir,
+    built_seasons, debuts, load_prepared, load_ratings, main_teams, results_dir,
 )
 
 logger = logging.getLogger(__name__)
@@ -41,7 +45,7 @@ def switches(version: Version) -> list[str]:
     return SWITCHES + (["tracking"] if version.tracking else [])
 
 
-def fit_setting(pr: Prepared, on: dict[str, bool], want_cov: bool = False):
+def fit_setting(pr: Prepared, on: dict[str, bool], want_cov: bool | str = False):
     hyper: Hyper = {
         (True, True): LEARNED, (False, True): LEARNED_NO_BOX,
         (True, False): LEARNED_ONE_SEASON, (False, False): LEARNED_ONE_SEASON_NO_BOX,
@@ -53,7 +57,7 @@ def fit_setting(pr: Prepared, on: dict[str, bool], want_cov: bool = False):
 
 
 def build_data(data_dir: Path, version: Version, settings_wanted=None) -> dict:
-    r = load_ratings(data_dir, version.name)
+    r = every = load_ratings(data_dir, version.name)
     seasons = sorted(r["season"].unique(), key=season_end_year)
     pr = load_prepared(data_dir, seasons, version)
     unfinished = [s.season for s in pr.seasons if not (s.games["phase"] == "playoffs").any()]
@@ -62,7 +66,10 @@ def build_data(data_dir: Path, version: Version, settings_wanted=None) -> dict:
     r = r.assign(m=playoff, n=(r["off_poss"] + r["def_poss"]) / 2 - playoff)
     r = r[(r["n"] + r["m"] >= floor) | (r["m"] >= MIN_PLAYOFF_POSS)]
     r = r.sort_values(["season", "player_id"], ignore_index=True)
-    people = r.groupby("player_id")["player"].last()
+    span = possessions(pr)
+    listed = span.pids[span.n.sum(1) + span.m.sum(1) >= MIN_CAREER]
+    people = every[every["player_id"].isin(np.union1d(r["player_id"], listed))]
+    people = people.groupby("player_id")["player"].last()
     pid_ix = {int(p): i for i, p in enumerate(people.index)}
     s_ix = {s: i for i, s in enumerate(seasons)}
     birth = dict(zip(pr.history.pids.tolist(), pr.history.birth.tolist()))
@@ -71,19 +78,33 @@ def build_data(data_dir: Path, version: Version, settings_wanted=None) -> dict:
         rows = np.flatnonzero((r["season"] == s.season).to_numpy())
         where[s.season] = rows, np.searchsorted(s.pids[:s.n_real],
                                                 r["player_id"].to_numpy()[rows])
-    names, settings, spread = switches(version), [], {}
+    names, spread = switches(version), {}
     milli = lambda v: np.round(1000 * v).astype(int).tolist()   # same digits as the csv
-    for code in range(2 ** len(names)):
+    everything = 2 ** len(names) - 1
+    settings, career_settings, career_spread = [None] * (everything + 1), [None] * (everything + 1), {}
+    at_c = np.searchsorted(span.pids, listed)
+    peak = None
+    # the recommended setting goes first: it decides which years were his best
+    for code in range(everything, -1, -1):
         on = {name: bool(code >> i & 1) for i, name in enumerate(names)}
         # error bars depend on which sources are used, hardly on the corrections
         source = on["box"] + 2 * on["years"]
         usual = all(v for k, v in on.items() if k not in ("box", "years"))
-        f = fit_setting(pr, on, want_cov=usual)
+        f = fit_setting(pr, on, want_cov="careers" if usual else False)
         if usual:
             V, doubt = uncertainty(pr, f), np.zeros((3, 3, len(r)))
             for season, (rows, at) in where.items():
                 doubt[:, :, rows] = V[season][:, :, at]
             spread[source] = np.round(100 * doubt).astype(int).tolist()
+        parts = season_parts(pr, f, span)
+        if peak is None:
+            peak = peak_span(pr, span, parts)
+        if usual:
+            career_spread[source] = [np.round(1000 * v[:, :, at_c]).astype(int).tolist()
+                                     for v in career_variances(pr, f, [span, peak])]
+            f.links = None        # large
+        career_settings[code] = [[milli(x) for x in combine_seasons(sp, parts)[at_c].T]
+                                 for sp in (span, peak)]
         extra = playoff_ratings(pr, f)
         o, d, po, pd_ = np.zeros((4, len(r)))
         for s in pr.seasons:
@@ -93,17 +114,27 @@ def build_data(data_dir: Path, version: Version, settings_wanted=None) -> dict:
             ld = np.average(f.deff[s.season][:n], weights=np.bincount(s.deff.ravel(), minlength=n))
             o[rows], d[rows] = f.off[s.season][at] - lo, f.deff[s.season][at] - ld
             po[rows], pd_[rows] = extra[s.season][0][at] - lo, extra[s.season][1][at] - ld
-        stars = np.zeros(len(r))
+        lift = np.zeros(len(r))
         for season, (rows, at) in where.items():
-            stars[rows] = f.stardom[season][at]
+            lift[rows] = f.edge[season][at]
         # playoff numbers are stored as differences, which are short
-        settings.append({"o": milli(o), "d": milli(d), "po": milli(po - o), "pd": milli(pd_ - d),
-                         "q": [[int(i), round(100 * float(stars[i]))]
-                               for i in np.flatnonzero(stars)]})
-        logger.info("%s: setting %d of %d done", version.name, code + 1, 2 ** len(names))
+        settings[code] = {"o": milli(o), "d": milli(d), "po": milli(po - o), "pd": milli(pd_ - d),
+                         "q": milli(sum(PLAYOFF_LIFT) * lift)}
+        logger.info("%s: %d of %d settings to go", version.name, code, everything + 1)
 
     findings = json.loads(
         resources.files(__package__).joinpath("findings.json").read_text(encoding="utf-8"))
+    began, teams = debuts(data_dir), main_teams(every).set_index("player_id")
+    first_year = season_end_year(seasons[0])
+
+    def years(sp):
+        played = (sp.n + sp.m > 0)[at_c]
+        return {"n": sp.n.sum(1)[at_c].round().astype(int).tolist(),
+                "m": sp.m.sum(1)[at_c].round().astype(int).tolist(),
+                "a": played.argmax(1).tolist(),
+                "b": (played.shape[1] - 1 - played[:, ::-1].argmax(1)).tolist(),
+                "k": played.sum(1).tolist(), "km": (sp.m > 0).sum(1)[at_c].tolist()}
+
     b = [birth.get(int(p), float("nan")) for p in people.index]
     return {
         "version": version.name,
@@ -128,8 +159,18 @@ def build_data(data_dir: Path, version: Version, settings_wanted=None) -> dict:
         },
         # [source][offence, defence, total][regular, covariance, playoff part]
         "var": [spread[i] for i in range(4)],
-        "boost": list(STAR_BOOST),
         "minPlayoff": MIN_PLAYOFF_POSS,
+        "careers": {
+            "p": [pid_ix[int(p)] for p in listed],
+            "t": teams["team"].reindex(listed).tolist(),
+            "ts": teams["teams"].reindex(listed).tolist(),
+            "cut": [int(began.get(int(p), 9999) < first_year) for p in listed],
+            "spans": [years(span), years(peak)],                 # career, best five years
+            "var": [career_spread[i] for i in range(4)],         # [source][span], x 1000
+            "settings": career_settings,                         # [code][span][o, d, po, pd]
+            "minPoss": MIN_CAREER, "peakYears": PEAK_YEARS,
+            "replacement": list(REPLACEMENT), "perWin": POINTS_PER_WIN,
+        },
         "switches": names,
         "settings": settings,
         "findings": findings,
