@@ -21,7 +21,7 @@ import numpy as np
 
 from .boxprior import CARRY
 from .config import season_end_year
-from .evaluate import OVERLAP, Prepared, fit_model, playoff_ratings
+from .evaluate import OVERLAP, STAR_BOOST, Prepared, fit_model, playoff_ratings, uncertainty
 from .luck import DEFENCE
 from .model import Hyper
 from .ratings import (
@@ -34,13 +34,14 @@ logger = logging.getLogger(__name__)
 SWITCHES = ["box", "years", "lead", "luck", "overlap"]     # bit 0, 1, 2, ...
 MIN_POSS = 1000
 MIN_POSS_CURRENT = 400      # for a season still being played
+MIN_PLAYOFF_POSS = 100      # enough to be listed on its own
 
 
 def switches(version: Version) -> list[str]:
     return SWITCHES + (["tracking"] if version.tracking else [])
 
 
-def fit_setting(pr: Prepared, on: dict[str, bool]):
+def fit_setting(pr: Prepared, on: dict[str, bool], want_cov: bool = False):
     hyper: Hyper = {
         (True, True): LEARNED, (False, True): LEARNED_NO_BOX,
         (True, False): LEARNED_ONE_SEASON, (False, False): LEARNED_ONE_SEASON_NO_BOX,
@@ -48,7 +49,7 @@ def fit_setting(pr: Prepared, on: dict[str, bool]):
     return fit_model(replace(pr, tracking=on.get("tracking", False)), hyper, box=on["box"],
                      luck=DEFENCE if on["luck"] else None,
                      overlap=OVERLAP if on["overlap"] else 0.0, margin=on["lead"],
-                     carry=CARRY if on["years"] else 0.0)
+                     carry=CARRY if on["years"] else 0.0, want_cov=want_cov)
 
 
 def build_data(data_dir: Path, version: Version, settings_wanted=None) -> dict:
@@ -57,7 +58,9 @@ def build_data(data_dir: Path, version: Version, settings_wanted=None) -> dict:
     pr = load_prepared(data_dir, seasons, version)
     unfinished = [s.season for s in pr.seasons if not (s.games["phase"] == "playoffs").any()]
     floor = np.where(r["season"].isin(unfinished), MIN_POSS_CURRENT, MIN_POSS)
-    r = r[(r["off_poss"] + r["def_poss"]) / 2 >= floor]
+    playoff = (r["playoff_off_poss"] + r["playoff_def_poss"]) / 2
+    r = r.assign(m=playoff, n=(r["off_poss"] + r["def_poss"]) / 2 - playoff)
+    r = r[(r["n"] + r["m"] >= floor) | (r["m"] >= MIN_PLAYOFF_POSS)]
     r = r.sort_values(["season", "player_id"], ignore_index=True)
     people = r.groupby("player_id")["player"].last()
     pid_ix = {int(p): i for i, p in enumerate(people.index)}
@@ -68,10 +71,19 @@ def build_data(data_dir: Path, version: Version, settings_wanted=None) -> dict:
         rows = np.flatnonzero((r["season"] == s.season).to_numpy())
         where[s.season] = rows, np.searchsorted(s.pids[:s.n_real],
                                                 r["player_id"].to_numpy()[rows])
-    names, settings = switches(version), []
+    names, settings, spread = switches(version), [], {}
     milli = lambda v: np.round(1000 * v).astype(int).tolist()   # same digits as the csv
     for code in range(2 ** len(names)):
-        f = fit_setting(pr, {name: bool(code >> i & 1) for i, name in enumerate(names)})
+        on = {name: bool(code >> i & 1) for i, name in enumerate(names)}
+        # error bars depend on which sources are used, hardly on the corrections
+        source = on["box"] + 2 * on["years"]
+        usual = all(v for k, v in on.items() if k not in ("box", "years"))
+        f = fit_setting(pr, on, want_cov=usual)
+        if usual:
+            V, doubt = uncertainty(pr, f), np.zeros((3, 3, len(r)))
+            for season, (rows, at) in where.items():
+                doubt[:, :, rows] = V[season][:, :, at]
+            spread[source] = np.round(100 * doubt).astype(int).tolist()
         extra = playoff_ratings(pr, f)
         o, d, po, pd_ = np.zeros((4, len(r)))
         for s in pr.seasons:
@@ -81,14 +93,18 @@ def build_data(data_dir: Path, version: Version, settings_wanted=None) -> dict:
             ld = np.average(f.deff[s.season][:n], weights=np.bincount(s.deff.ravel(), minlength=n))
             o[rows], d[rows] = f.off[s.season][at] - lo, f.deff[s.season][at] - ld
             po[rows], pd_[rows] = extra[s.season][0][at] - lo, extra[s.season][1][at] - ld
+        stars = np.zeros(len(r))
+        for season, (rows, at) in where.items():
+            stars[rows] = f.stardom[season][at]
         # playoff numbers are stored as differences, which are short
-        settings.append({"o": milli(o), "d": milli(d), "po": milli(po - o), "pd": milli(pd_ - d)})
+        settings.append({"o": milli(o), "d": milli(d), "po": milli(po - o), "pd": milli(pd_ - d),
+                         "q": [[int(i), round(100 * float(stars[i]))]
+                               for i in np.flatnonzero(stars)]})
         logger.info("%s: setting %d of %d done", version.name, code + 1, 2 ** len(names))
 
     findings = json.loads(
         resources.files(__package__).joinpath("findings.json").read_text(encoding="utf-8"))
     b = [birth.get(int(p), float("nan")) for p in people.index]
-    per = ((r["off_poss"] + r["def_poss"]) / 2).round().astype(int)
     return {
         "version": version.name,
         "seasons": seasons,
@@ -103,12 +119,14 @@ def build_data(data_dir: Path, version: Version, settings_wanted=None) -> dict:
             "p": [pid_ix[int(p)] for p in r["player_id"]],
             "s": [s_ix[s] for s in r["season"]],
             "t": r["team"].tolist(),
-            "n": per.tolist(),
-            "m": (r["playoff_poss"] / 2).round().astype(int).tolist(),
-            "sd": (10 * r["rapm_sd"]).round().astype(int).tolist(),
-            "psd": (10 * r["playoff_sd"]).round().astype(int).tolist(),
+            "n": r["n"].round().astype(int).tolist(),      # regular-season possessions
+            "m": r["m"].round().astype(int).tolist(),      # playoff possessions
             "best": (1000 * r["p_best"]).round().astype(int).tolist(),
         },
+        # [source][offence, defence, total][regular, covariance, playoff part]
+        "var": [spread[i] for i in range(4)],
+        "boost": list(STAR_BOOST),
+        "minPlayoff": MIN_PLAYOFF_POSS,
         "switches": names,
         "settings": settings,
         "findings": findings,

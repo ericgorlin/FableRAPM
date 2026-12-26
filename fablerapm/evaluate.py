@@ -150,6 +150,7 @@ PLAYOFF_SCALE = 0.2
 # the games it is fitted on doubled it, because a rating and the playoff
 # possessions that helped produce it share the same luck.
 STAR_BOOST = (0.64, 0.86)
+STAR_BOOST_SE = (0.26, 0.26)
 
 
 def stardom(total: np.ndarray, playing_time: np.ndarray) -> np.ndarray:
@@ -316,6 +317,15 @@ def fit_model(pr: Prepared, hyper: Hyper, box: bool = True, luck: Luck | None = 
     return f
 
 
+def _records(pr: Prepared) -> dict[int, list[tuple[int, int, int]]]:
+    """player -> [(season end, season index, twin column)] of his playoffs."""
+    out: dict[int, list] = {}
+    for i, s in enumerate(pr.seasons):
+        for j in np.flatnonzero(s.twin >= 0):
+            out.setdefault(int(s.pids[j]), []).append((_end(s), i, int(s.twin[j])))
+    return out
+
+
 def playoff_ratings(pr: Prepared, f: Fit) -> dict[str, tuple[np.ndarray, np.ndarray]]:
     """How good everybody is, or would be, in a playoff setting.
 
@@ -323,27 +333,73 @@ def playoff_ratings(pr: Prepared, f: Fit) -> dict[str, tuple[np.ndarray, np.ndar
     playoff record adds. For someone who missed that season's playoffs the
     record comes from his nearest ones, faded by the years in between.
     """
-    own: dict[int, list] = {}
-    for s in pr.seasons:
-        q = f.stardom[s.season]
-        for j in np.flatnonzero(s.twin >= 0):
-            k = s.twin[j]
-            own.setdefault(int(s.pids[j]), []).append((
-                _end(s), f.off[s.season][k] - STAR_BOOST[0] * q[j],
-                f.deff[s.season][k] - STAR_BOOST[1] * q[j]))
-    out = {}
+    records, out = _records(pr), {}
     for s in pr.seasons:
         n, q = s.n_real, f.stardom[s.season]
         o = f.off[s.season][:n] + STAR_BOOST[0] * q
         d = f.deff[s.season][:n] + STAR_BOOST[1] * q
         for j, p in enumerate(s.pids[:n]):
-            seen = own.get(int(p))
+            seen = records.get(int(p))
             if seen:
-                year, uo, ud = min(seen, key=lambda x: abs(x[0] - _end(s)))
-                gap = abs(year - _end(s))
-                o[j] += f.hyper.rho_o ** gap * uo
-                d[j] += f.hyper.rho_d ** gap * ud
+                year, i, k = min(seen, key=lambda x: abs(x[0] - _end(s)))
+                gap, z = abs(year - _end(s)), pr.seasons[i]
+                then = f.stardom[z.season][np.flatnonzero(z.twin == k)[0]]
+                o[j] += f.hyper.rho_o ** gap * (f.off[z.season][k] - STAR_BOOST[0] * then)
+                d[j] += f.hyper.rho_d ** gap * (f.deff[z.season][k] - STAR_BOOST[1] * then)
         out[s.season] = o, d
+    return out
+
+
+def uncertainty(pr: Prepared, f: Fit) -> dict[str, np.ndarray]:
+    """Variances behind every way of mixing regular season and playoffs.
+
+    Per season an array (3, 3, players): for offence, defence and total, the
+    variance of the regular rating, its covariance with the playoff part, and
+    the variance of the playoff part. With the playoffs weighted ``w`` (0 =
+    regular season only, 1 = playoffs only) a rating's variance is
+
+        regular + 2 w cov + w^2 playoff
+
+    Ratings are relative to the average player on the floor, and the average
+    is itself uncertain, so it is projected out.
+    """
+    records, out = _records(pr), {}
+    S = f.hyper.cov() * PLAYOFF_SCALE * 1e4
+    full = {s.season: f.cov[s.season] * 1e4 for s in pr.seasons}
+    for s in pr.seasons:
+        n, P, F = s.n_real, len(s.pids), full[s.season]
+        w_o = np.bincount(s.off.ravel(), minlength=n) / s.off.size
+        w_d = np.bincount(s.deff.ravel(), minlength=n) / s.deff.size
+        # covariance of each centred regular rating with everything
+        O = F[:n] - w_o @ F[:n]
+        D = F[P:P + n] - w_d @ F[P:P + n]
+        i = np.arange(n)
+        v_o = O[i, i] - O[:, :n] @ w_o
+        v_d = D[i, P + i] - D[:, P:P + n] @ w_d
+        v_od = O[i, P + i] - O[:, P:P + n] @ w_d
+        V = np.zeros((3, 3, n))
+        V[:, 0] = v_o, v_d, v_o + v_d + 2 * v_od
+        for j, p in enumerate(s.pids[:n]):
+            seen = records.get(int(p))
+            fade, late = np.zeros(2), np.zeros((2, 2))
+            if s.twin[j] >= 0:
+                k = s.twin[j]
+                c = np.array([[O[j, k], O[j, P + k]], [D[j, k], D[j, P + k]]])
+                V[:, 1, j] = c[0, 0], c[1, 1], c.sum()
+            if seen:
+                year, t, k = min(seen, key=lambda x: abs(x[0] - _end(s)))
+                gap, z = abs(year - _end(s)), pr.seasons[t]
+                fade = np.array([f.hyper.rho_o, f.hyper.rho_d]) ** gap
+                Q, G = len(z.pids), full[z.season]
+                late = G[np.ix_([k, Q + k], [k, Q + k])]
+            R = np.outer(fade, fade)
+            v = R * late + (1 - R) * S
+            V[:, 2, j] = v[0, 0], v[1, 1], v.sum()
+        boost = np.outer(np.square(STAR_BOOST_SE), np.square(f.stardom[s.season]))
+        V[0, 2] += boost[0]
+        V[1, 2] += boost[1]
+        V[2, 2] += boost.sum(0)
+        out[s.season] = V
     return out
 
 

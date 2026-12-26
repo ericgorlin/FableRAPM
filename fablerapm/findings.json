@@ -9,16 +9,20 @@
    "why": "The less a player has played, the closer he stays to what his stats and other seasons suggest."
   },
   {
-   "name": "Playoff games count",
-   "why": "Every playoff possession counts the same as any other. The general change in scoring there is allowed for, so nobody's rating drops just for playing in May."
+   "name": "Playoff games count in full",
+   "why": "They inform every rating like any other game. The general change in scoring there is allowed for, so nobody's rating drops just for playing in May."
   },
   {
-   "name": "Playoff rating: star boost",
-   "why": "The ten best players gain about 1.5 points in the playoffs beyond their regular rating, fading to nothing by the thirtieth. Measured on hidden playoff games."
+   "name": "Playoffs: stars gain more",
+   "why": "The ten best players are worth about 1.5 points more in the playoffs than their regular-season level, fading to nothing by the thirtieth. Measured on hidden playoff games."
   },
   {
-   "name": "Playoff rating: his own record",
-   "why": "How he has done in his own playoffs, trusted only as far as the number of possessions allows."
+   "name": "Playoffs: his own results",
+   "why": "His own playoff possessions, this year's and other years', move him from there. Small samples move him little."
+  },
+  {
+   "name": "Error bars",
+   "why": "Checked on hidden games: real misses are as wide as the bars say they should be."
   }
  ],
  "kept": [

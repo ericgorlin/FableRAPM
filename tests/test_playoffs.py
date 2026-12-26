@@ -7,7 +7,7 @@ import pytest
 from fablerapm.boxprior import FEATURES, TRACKED, build_history, features
 from fablerapm.dataset import FIXED, Season, fixed_effects, moments
 from fablerapm.evaluate import (
-    STAR_BOOST, fit_model, plain, playoff_ratings, predict, prepare, stardom,
+    STAR_BOOST, fit_model, plain, playoff_ratings, predict, prepare, stardom, uncertainty,
 )
 from fablerapm.model import Hyper
 
@@ -136,6 +136,48 @@ def test_playoff_rating_adds_the_boost(league):
     np.testing.assert_allclose(o[has], (f.off[s.season][:n] + f.off[s.season][k])[has])
     np.testing.assert_allclose(d[has], (f.deff[s.season][:n] + f.deff[s.season][k])[has])
     assert q.max() == 1 and STAR_BOOST[0] > 0
+
+
+def test_uncertainty_matches_brute_force(league):
+    pr, _ = league
+    f = fit_model(pr, Hyper(4, 4, 0.3, 0.9, 0.9), overlap=0.0, luck=None, want_cov=True)
+    s = pr.seasons[1]
+    n, P = s.n_real, len(s.pids)
+    V = uncertainty(pr, f)[s.season]
+    F = f.cov[s.season] * 1e4
+    w_o = np.bincount(s.off.ravel(), minlength=n) / s.off.size
+    w_d = np.bincount(s.deff.ravel(), minlength=n) / s.deff.size
+    from fablerapm.evaluate import STAR_BOOST_SE
+    for j in (0, 7, 23):
+        assert s.twin[j] >= 0
+        reg = np.zeros((2, 2 * P))                  # his centred offence and defence
+        reg[0, j], reg[1, P + j] = 1, 1
+        reg[0, :n] -= w_o
+        reg[1, P:P + n] -= w_d
+        two = np.zeros((2, 2 * P))
+        two[0, s.twin[j]], two[1, P + s.twin[j]] = 1, 1
+        q = f.stardom[s.season][j] ** 2
+        b = [STAR_BOOST_SE[0] ** 2 * q, STAR_BOOST_SE[1] ** 2 * q]
+        for m, pick, extra in ((0, [1, 0], b[0]), (1, [0, 1], b[1]), (2, [1, 1], sum(b))):
+            a, c = np.array(pick) @ reg, np.array(pick) @ two
+            np.testing.assert_allclose(V[m, :, j], [a @ F @ a, a @ F @ c, c @ F @ c + extra],
+                                       rtol=1e-8)
+
+
+def test_mixing_regular_season_and_playoffs():
+    from fablerapm.ratings import mixed
+    r = pd.DataFrame({
+        "orapm": [1.0], "drapm": [2.0], "rapm": [3.0],
+        "playoff_orapm": [2.0], "playoff_drapm": [2.0], "playoff_rapm": [4.0],
+        **{f"{m}_sd": [1.0] for m in ("orapm", "drapm", "rapm")},
+        **{f"playoff_{m}_sd": [2.0] for m in ("orapm", "drapm", "rapm")},
+        **{f"playoff_{m}_cov": [1.0] for m in ("orapm", "drapm", "rapm")}})
+    m = mixed(r, 0.5, sure=0.9).iloc[0]
+    assert m["rapm"] == 3.5
+    assert m["rapm_sd"] == pytest.approx(np.sqrt(0.25 + 1.0 + 0.5))
+    assert m["rapm_floor"] == pytest.approx(3.5 - 1.2816 * m["rapm_sd"], abs=1e-3)
+    assert mixed(r, 0.0).iloc[0]["rapm_sd"] == 1.0
+    assert mixed(r, 1.0).iloc[0]["rapm"] == 4.0
 
 
 def test_tracking_stats_only_count_where_recorded():

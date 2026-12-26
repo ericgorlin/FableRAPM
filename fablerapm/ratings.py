@@ -8,6 +8,7 @@ from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict, dataclass, replace
 from multiprocessing import get_context
 from pathlib import Path
+from statistics import NormalDist
 
 import numpy as np
 import pandas as pd
@@ -17,7 +18,8 @@ from .build import is_built, load_names
 from .config import FIRST_SEASON_END, season_end_year, season_str
 from .dataset import FIXED, N_FOLDS, Season, load_season
 from .evaluate import (
-    PLAYOFF_SCALE, Prepared, blocks_for, cv_lambda, fit_model, plain, playoff_ratings, prepare, ridge,
+    STAR_BOOST, Prepared, blocks_for, cv_lambda, fit_model, plain, playoff_ratings, prepare,
+    ridge, uncertainty,
 )
 from .model import Fit, Hyper, optimise
 
@@ -119,7 +121,7 @@ def table(pr: Prepared, f: Fit, names: dict[int, str], draws: int = 4000,
     """One row per player-season."""
     rng = np.random.default_rng(seed)
     in_playoffs = playoff_ratings(pr, f)
-    spread = f.hyper.cov() * PLAYOFF_SCALE * 1e4
+    spread = uncertainty(pr, f)
     frames = []
     for t, s in enumerate(pr.seasons):
         p, both = s.n_real, len(s.pids)
@@ -132,13 +134,9 @@ def table(pr: Prepared, f: Fit, names: dict[int, str], draws: int = 4000,
         level_o = np.average(f.off[s.season][:p], weights=n_o)
         level_d = np.average(f.deff[s.season][:p], weights=n_d)
         po_o, po_d = in_playoffs[s.season][0] - level_o, in_playoffs[s.season][1] - level_d
-        # extra doubt about the playoff part, on top of the regular rating's
-        has = s.twin >= 0
-        extra = np.full(p, spread.sum())
-        k = s.twin[has]
-        i = np.flatnonzero(has)
-        block = lambda a, b: full[a, b] + full[both + a, both + b] + full[a, both + b] + full[both + a, b]
-        extra[has] = np.maximum(block(k, k) + 2 * block(i, k), 0.0)
+        V = spread[s.season]
+        po_var = V[:, 0] + 2 * V[:, 1] + V[:, 2]
+        boost = STAR_BOOST[0] * f.stardom[s.season], STAR_BOOST[1] * f.stardom[s.season]
         var_o, var_d = np.diag(cov)[:p], np.diag(cov)[p:]
         cod = np.diag(cov[:p, p:])
         cov_sum = cov[:p, :p] + cov[p:, p:] + cov[:p, p:] + cov[p:, :p]
@@ -183,9 +181,16 @@ def table(pr: Prepared, f: Fit, names: dict[int, str], draws: int = 4000,
             "rapm_sd": np.sqrt(var_o + var_d + 2 * cod),
             "p_best": best,
             "playoff_orapm": po_o, "playoff_drapm": po_d, "playoff_rapm": po_o + po_d,
-            "playoff_sd": np.sqrt(var_o + var_d + 2 * cod + extra),
-            "playoff_poss": np.bincount(s.off[s.playoffs].ravel(), minlength=p)
-            + np.bincount(s.deff[s.playoffs].ravel(), minlength=p),
+            "playoff_orapm_sd": np.sqrt(po_var[0]), "playoff_drapm_sd": np.sqrt(po_var[1]),
+            "playoff_rapm_sd": np.sqrt(po_var[2]),
+            # regular and playoff ratings share most of their error; needed to
+            # put a +/- on any mix of the two
+            "playoff_orapm_cov": V[0, 0] + V[0, 1], "playoff_drapm_cov": V[1, 0] + V[1, 1],
+            "playoff_rapm_cov": V[2, 0] + V[2, 1],
+            "star_boost": boost[0] + boost[1],
+            "playoff_record": po_o + po_d - o - d - boost[0] - boost[1],
+            "playoff_off_poss": np.bincount(s.off[s.playoffs].ravel(), minlength=p),
+            "playoff_def_poss": np.bincount(s.deff[s.playoffs].ravel(), minlength=p),
             "box_orapm": (bo - np.average(bo, weights=n_o)) if bo is not None else np.nan,
             "box_drapm": (bd - np.average(bd, weights=n_d))
             if bo is not None else np.nan,
@@ -254,6 +259,23 @@ def team_abbr(team_id: int, end_year: int) -> str:
     if team_id in moves and end_year <= moves[team_id][0]:
         return moves[team_id][1]
     return _TEAMS.get(team_id, "?")
+
+
+def mixed(r: pd.DataFrame, weight: float, sure: float | None = None) -> pd.DataFrame:
+    """Ratings with the playoffs counted for ``weight`` (0 to 1).
+
+    Returns orapm, drapm, rapm and their sds; with ``sure`` (0.5 to 1) also
+    ``*_floor``: the level we are that sure he beats.
+    """
+    out = r.copy()
+    for m in ("orapm", "drapm", "rapm"):
+        out[m] = (1 - weight) * r[m] + weight * r[f"playoff_{m}"]
+        var = ((1 - weight) ** 2 * r[f"{m}_sd"] ** 2 + weight ** 2 * r[f"playoff_{m}_sd"] ** 2
+               + 2 * weight * (1 - weight) * r[f"playoff_{m}_cov"])
+        out[f"{m}_sd"] = np.sqrt(var)
+        if sure is not None:
+            out[f"{m}_floor"] = out[m] - NormalDist().inv_cdf(sure) * out[f"{m}_sd"]
+    return out
 
 
 def load_ratings(data_dir: Path, version: str = "tracking") -> pd.DataFrame:

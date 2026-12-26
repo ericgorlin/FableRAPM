@@ -4,7 +4,7 @@
     fablerapm build      parse it into possessions
     fablerapm validate   check the parse against official NBA box scores
     fablerapm fit        fit the model, write data/results/ratings_*.csv
-    fablerapm top        best players of a season (add --playoffs)
+    fablerapm top        best players of a season (--games both, --sure 90)
     fablerapm player     one player's career
     fablerapm matchup    what two lineups should do to each other
     fablerapm evaluate   compare rating methods on games they never saw
@@ -141,22 +141,29 @@ def cmd_fit(a) -> int:
     return 0
 
 
-def _leaders(r: pd.DataFrame, n: int, min_poss: float | None = None,
-             by: str = "rapm", playoffs: bool = False) -> pd.DataFrame:
-    if playoffs:
-        r = r.assign(orapm=r["playoff_orapm"], drapm=r["playoff_drapm"],
-                     rapm=r["playoff_rapm"], rapm_sd=r["playoff_sd"])
+def _leaders(r: pd.DataFrame, n: int, min_poss: float | None = None, by: str = "rapm",
+             games: str = "regular", weight: float = 0.5, sure: float | None = None,
+             ) -> pd.DataFrame:
+    from .ratings import mixed
+    playoff_poss = (r["playoff_off_poss"] + r["playoff_def_poss"]) / 2
     poss = (r["off_poss"] + r["def_poss"]) / 2
-    floor = min_poss if min_poss is not None else 0.35 * poss.max()
-    r = r[poss >= floor].sort_values(by, ascending=False).head(n)
+    if games == "playoffs":         # only people who were actually there
+        keep = playoff_poss >= (min_poss if min_poss is not None else 250)
+    else:
+        keep = poss >= (min_poss if min_poss is not None else 0.35 * poss.max())
+    r = mixed(r, {"regular": 0.0, "both": weight, "playoffs": 1.0}[games], sure)
+    r = r.assign(poss=(poss - playoff_poss).astype(int), po=playoff_poss.astype(int))[keep]
+    r = r.sort_values(f"{by}_floor" if sure else by, ascending=False).head(n)
     out = r[["player", "team", "season", "orapm", "drapm", "rapm", "rapm_sd"]].copy()
     out.insert(0, "#", range(1, len(out) + 1))
-    if playoffs:
-        out["playoff poss"] = (r["playoff_poss"] / 2).astype(int)
-    else:
-        out["best in league"] = (100 * r["p_best"]).round().astype(int).astype(str) + "%"
+    if sure:
+        out[f"{by}_floor"] = r[f"{by}_floor"]
+    out["poss"], out["playoff poss"] = r["poss"], r["po"]
+    if games == "playoffs":
+        out["expected"] = r["rapm"] - r["playoff_record"]
+        out["his playoffs"] = r["playoff_record"].map("{:+.1f}".format)
     return out.rename(columns={"orapm": "off", "drapm": "def", "rapm": "total",
-                               "rapm_sd": "+/-"})
+                               "rapm_sd": "+/-", f"{by}_floor": f"{100 * (sure or 0):.0f}% sure"})
 
 
 def cmd_top(a) -> int:
@@ -170,7 +177,13 @@ def cmd_top(a) -> int:
         if by.empty:
             raise SystemExit(f"No ratings for {season}")
     col = {"total": "rapm", "off": "orapm", "def": "drapm"}[a.by]
-    _show(_leaders(by, a.n, a.min_poss, col, a.playoffs))
+    if a.games == "playoffs" and not (by["playoff_off_poss"] > 0).any():
+        raise SystemExit("No playoffs have been played that season yet")
+    _show(_leaders(by, a.n, a.min_poss, col, a.games, a.playoff_weight / 100,
+                   a.sure / 100 if a.sure else None))
+    if a.games == "playoffs":
+        print("\nexpected: regular-season level plus the usual playoff gain for a star.\n"
+              "his playoffs: how far his own playoff results, this year's and others', moved him.")
     return 0
 
 
@@ -294,7 +307,12 @@ def main(argv=None) -> int:
     top.add_argument("season", nargs="?", default="latest", help="2015-16, latest, or ever")
     top.add_argument("-n", type=int, default=20)
     top.add_argument("--by", choices=["total", "off", "def"], default="total")
-    top.add_argument("--playoffs", action="store_true", help="rate for a playoff setting")
+    top.add_argument("--games", choices=["regular", "both", "playoffs"], default="regular",
+                     help="what to rate him on; playoffs lists only those who played in them")
+    top.add_argument("--playoff-weight", type=float, default=50, metavar="PERCENT",
+                     help="how much the playoffs count with --games both (default 50)")
+    top.add_argument("--sure", type=float, default=None, metavar="PERCENT",
+                     help="rank by the level we are this sure he beats, e.g. 90")
     top.add_argument("--min-poss", type=float, default=None)
     player = add("player", cmd_player)
     player.add_argument("name", nargs="+")

@@ -47,7 +47,11 @@ fablerapm top 2025-26
 ```
 
 ```bash
-fablerapm top 2024-25 --playoffs
+fablerapm top 2024-25 --games playoffs
+```
+
+```bash
+fablerapm top 2024-25 --games both --playoff-weight 50 --sure 90
 ```
 
 ```bash
@@ -86,8 +90,10 @@ season:
 | `orapm`, `drapm`, `rapm` | offence, defence, total. Higher is better in all three |
 | `orapm_sd`, `drapm_sd`, `rapm_sd` | the ±. By the model's own reckoning, the true value is within it about two times in three |
 | `p_best` | chance he was the league's best that season, among regulars |
-| `playoff_orapm`, `playoff_drapm`, `playoff_rapm`, `playoff_sd` | the same for a playoff setting, for everybody, whether or not he got there |
-| `playoff_poss` | playoff possessions behind it that season, offence plus defence |
+| `playoff_orapm`, `playoff_drapm`, `playoff_rapm` and their `_sd` | his level in the playoffs. Not playoff results alone: what we would expect of him there, moved by how he has done |
+| `star_boost`, `playoff_record` | the two parts of that: the usual gain for a star, and his own playoff results |
+| `playoff_..._cov` | how much error the regular and playoff ratings share, for putting a ± on a mix of the two |
+| `playoff_off_poss`, `playoff_def_poss` | playoff possessions that season (also included in `off_poss`, `def_poss`) |
 | `box_orapm`, `box_drapm` | the starting guess, before looking at lineups |
 | `plain_orapm`, `plain_drapm`, `plain_rapm` | ordinary single-season RAPM, for comparison |
 | `points_added` | rating times possessions played |
@@ -138,6 +144,10 @@ lineups. The table leaves out games with technical free throws, which the
 official number counts and this one does not. Separately, parsing 2023-24 from
 two independent feeds gives the same ten players on more than 99.7% of possessions.
 
+The ± was tested too: on hidden games of 2016-17 to 2025-26, players missed
+their predicted results by as much as the ± says they should (ratio 0.99, where
+1 is perfect), stars and playoff games included.
+
 `fablerapm evaluate` reruns the comparison with other methods:
 
 | Method | Unseen games | Unseen playoff games | A whole future season |
@@ -170,7 +180,8 @@ learned from all seasons; see the caveats in [IDEAS.md](IDEAS.md).
 - Teammates who always play together are hard to tell apart. Look at the ±.
 - Defence is less certain than offence, because box scores barely see it.
 - A playoff rating is mostly the regular rating plus a sensible nudge. Playoff
-  samples are small, and few players have enough to say more than that.
+  samples are small, and few players have enough to say more than that. Lists
+  of playoff ratings only include people who played in them.
 - The season in progress moves around, early on especially.
 - The four to seven play-in games each year since 2020 are missing from the
   source, as are three regular-season games from 2019-20.
