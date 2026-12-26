@@ -53,7 +53,7 @@ standard errors is noise. Measured December 2026 on 1996-97 to 2025-26.
 | **Original superteam terms** (`--interactions`) | The sign-limited version set itself to zero in all six seasons tested, and predicted worse than plain (191 vs 278). Unrestricted: 94. |
 | **Down-weighting garbage time** | 274 at half weight and 266 at zero, against 278 for plain RAPM. |
 | **Up-weighting playoffs** | 275 at 1.5x, against 278. |
-| **Season decay weight** | Replaced by drifting skill, which does the same job with a learned rate. |
+| **Time decay** (recent possessions count more) | The standard recipe for "how good is he now". Ours asks "how good was he then", so it looks both ways in time, and lets a player's level drift at a learned rate instead of picking a half-life. Benchmark, looking only backwards from mid-season, 2019-20 on: ridge RAPM on this and the three seasons before, best of six half-lives and three penalties, scores 561 on the next tenth of the season and 2,055 on the rest of it. Ours scores 693 and 2,573, or 610 and 2,242 without box scores. Half-lives of two years or more did best; under a year is clearly worse. |
 | **All of the three-point luck, not half** | On defence only: +1 ± 24, no gain. On both sides, before the last round of fixes: -173 ± 35. |
 | **Three-point luck on offence** | -12 ± 13, and stars look worse. |
 | **Luck on free throws** | +8 ± 8, before the last round of fixes. |

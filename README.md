@@ -8,6 +8,10 @@ The statistic is called RAPM (regularised adjusted plus-minus). Ratings are in
 points per 100 possessions compared with an average player, split into offence
 and defence, for the regular season and for a playoff setting.
 
+The aim is **how good was he**, not how good he will be. So a season's rating
+uses the years on both sides of it, and past ratings can move as new games come
+in. Time-decay RAPM, which only looks back, answers the other question.
+
 There are two versions, and they never share data:
 
 | Version | Seasons | Uses |
