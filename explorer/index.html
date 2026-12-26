@@ -62,7 +62,7 @@ button.b{font:600 15px Inter,sans-serif;height:44px;padding:0 16px;border-radius
 <label class="f">Skill<select id="by"><option value="t">Total</option><option value="o">Offence</option><option value="d">Defence</option></select></label>
 <label class="f">Sort by<select id="sort"><option value="0">Best estimate</option><option value="0.75">25% lower bound</option><option value="0.9">10% lower bound</option><option value="0.95">5% lower bound</option><option value="0.99">1% lower bound</option></select></label>
 <label class="f">Playing time<select id="min"><option value="1">Regulars</option><option value="2">Starters</option><option value="0">Everyone</option></select></label>
-<label class="f">Find a player<input id="q" type="search" placeholder="e.g. Jokic" autocomplete="off"></label>
+<label class="f">Find a player<input id="q" type="search" autocomplete="off"></label>
 </div></div></header>
 
 <section class="band"><div class="in main">
@@ -124,7 +124,7 @@ const low=(i,k,c=code)=>val(i,k,c)-NQ[sure()]*sdv(i,k,c);
 const key=(i,k,c=code)=>sure()?low(i,k,c):val(i,k,c);
 const boost=(i,c=code)=>{const s=D.settings[c];s.star??=new Map(s.q);return(s.star.get(i)||0)/100*(D.boost[0]+D.boost[1])};
 const own=(i,c=code)=>{const s=D.settings[c];return(s.po[i]+s.pd[i])/1000-boost(i,c)};
-const need=s=>{const l=+$('min').value;return mode()==='p'?[D.minPlayoff,Math.min(250,.35*maxM[s]),Math.min(500,.6*maxM[s])][l]:[0,.35,.6][l]*maxN[s]};
+const need=s=>{const l=+$('min').value;return mode()==='p'?Math.max(1,[D.minPlayoff,Math.min(250,.35*maxM[s]),Math.min(500,.6*maxM[s])][l]):[0,.35,.6][l]*maxN[s]};
 const val=(i,k,c=code)=>{const s=D.settings[c],w=wt(),o=s.o[i]+w*s.po[i],d=s.d[i]+w*s.pd[i];return(k==='o'?o:k==='d'?d:o+d)/1000};
 
 const pool=()=>{const s=$('season').value,p=mode()==='p',out=[];for(let i=0;i<N;i++)if((s==='all'||R.s[i]==s)&&(p?R.m:R.n)[i]>=need(R.s[i]))out.push(i);return out};
@@ -142,14 +142,14 @@ function list(){
  $('sub').textContent='Points per 100 possessions better than an average player, once the other nine on the floor are accounted for. '+({
   r:'Rated on his regular-season level. Playoff games count as evidence for it too, after allowing for how the best players gain there.',
   b:`A mix: ${100-pc}% his regular-season level and ${pc}% his playoff level. For anyone who missed the playoffs, that part is what we would expect of him.`,
-  p:`This is not playoff results alone, which are too few to trust. It starts from what we would expect of him in the playoffs. What happened with him on the floor there${code>>1&1?', this year and others,':''} then moves it, but only as far as the sample can be trusted: over a few hundred possessions, most of it is luck.`})[m]+(L?` Based on ${D.games[s]} games, so expect movement. The playoffs have not been played yet.`:'');
+  p:`This is not playoff results alone, which are too few to trust. It starts from his regular-season level and adds the usual playoff gain if he is a star. What happened with him on the floor there${code>>1&1?', this year and others,':''} then moves it, but only as far as the sample can be trusted: over a few hundred possessions, most of it is luck.`})[m]+(L?` Based on ${D.games[s]} games, so expect movement. The playoffs have not been played yet.`:'');
  $('lnk').textContent=`${{t:'Total',o:'Offence',d:'Defence'}[k]}, ${sure()?`${Math.round(100-100*sure())}% to ${Math.round(100*sure())}% bounds`:'± 1 standard error'}`;
  $('cnt').textContent=`${num(ids.length)} ${s==='all'?'player seasons':'players'} with at least ${s==='all'&&m!=='p'?'the usual playing time':+$('min').value===0&&m!=='p'?`${num(L?D.minPossCurrent:D.minPoss)} possessions, or ${D.minPlayoff} in the playoffs`:num(Math.max(Math.round(need(s==='all'?0:+s)),1))+(m==='p'?' playoff':' regular-season')+' possessions'}. Tap one to add his career below.`;
  let rows=ids.map((i,r)=>[i,r+1]);if(q)rows=rows.filter(([i])=>P0[R.p[i]].includes(q));
  const top=rows.slice(0,shown);let lo=0,hi=1;
  for(const[i]of top){const v=val(i,k),e=z*sdv(i,k);lo=Math.min(lo,v-e,val(i,'o'),val(i,'d'));hi=Math.max(hi,v+e,val(i,'o'),val(i,'d'))}
  const x=v=>(v-lo)/(hi-lo)*100,bar=(v,c)=>`<i class="${c}${v<0?' neg':''}" style="left:${x(Math.min(v,0))}%;width:${Math.max(Math.abs(x(v)-x(0)),.4)}%"></i>`;
- $('list').innerHTML=top.map(([i,r])=>{const why=m==='p'?`<span class="why">${k==='t'?'E':'In total, e'}xpected ${sg(val(i,'t')-own(i))}. ${code===FULL?`With him on the floor his team did ${Math.abs(R.x[i]/10).toFixed(1)} ${R.x[i]<0?'worse':'better'} than expected (± ${(R.xe[i]/10).toFixed(1)}). `:''}${code>>1&1?'With his other years, that':'That'} moves him ${sg(own(i))}.</span>`:'';const o=val(i,'o'),d=val(i,'d'),v=val(i,k),e=sdv(i,k),b=R.best[i]/10,y=s==='all'?', '+D.seasons[R.s[i]]:'';
+ $('list').innerHTML=top.map(([i,r])=>{const why=m==='p'?`<span class="why">${k==='t'?'':'In total: '}${sg(val(i,'t')-own(i)-boost(i))} in the regular season${boost(i)>=.05?`, ${sg(boost(i))} because stars gain in the playoffs`:''}, ${sg(own(i))} for his own playoff record.${code===FULL?` These playoffs, his team did ${Math.abs(R.x[i]/10).toFixed(1)} ${R.x[i]<0?'worse':'better'} than expected with him on the floor (± ${(R.xe[i]/10).toFixed(1)}).`:''}</span>`:'';const o=val(i,'o'),d=val(i,'d'),v=val(i,k),e=sdv(i,k),b=R.best[i]/10,y=s==='all'?', '+D.seasons[R.s[i]]:'';
   const note=m==='p'?`${num(R.m[i])} playoff possessions`
    :m==='b'?(R.m[i]?`${num(R.n[i])} regular, ${num(R.m[i])} playoff possessions`:`${num(R.n[i])} possessions, ${D.unfinished.includes(R.s[i])?'playoffs still to come':'missed the playoffs'}`)
    :`${num(R.n[i])} possessions${code===FULL&&!sure()&&k==='t'&&s!=='all'&&b>=1?`<br>${Math.round(b)}% chance he was the best`:''}`;

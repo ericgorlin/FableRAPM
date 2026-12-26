@@ -243,7 +243,7 @@ def test_all_time_list_judges_playing_time_within_each_season():
     base = {f"{pre}{m}{suf}": 1.0 for pre in ("", "playoff_") for m in ("orapm", "drapm", "rapm")
             for suf in ("", "_sd")}
     base |= {f"playoff_{m}_cov": 1.0 for m in ("orapm", "drapm", "rapm")}
-    base |= {"playoff_off_poss": 0, "playoff_def_poss": 0, "team": "X", "playoff_record": 0.0,
+    base |= {"playoff_off_poss": 0, "playoff_def_poss": 0, "team": "X", "playoff_record": 0.0, "star_boost": 0.0,
              "playoff_result": 0.0, "playoff_result_se": 1.0}
     rows = [("long", "2018-19", 8000), ("bench", "2018-19", 1000), ("short", "2019-20", 1500)]
     r = pd.DataFrame([{**base, "player": n, "season": s, "off_poss": p, "def_poss": p}

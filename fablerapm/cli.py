@@ -163,10 +163,11 @@ def _leaders(r: pd.DataFrame, n: int, min_poss: float | None = None, by: str = "
         out[f"{by}_floor"] = r[f"{by}_floor"]
     out["poss"], out["playoff poss"] = r["poss"], r["po"]
     if games == "playoffs":
-        out["expected"] = r["rapm"] - r["playoff_record"]
+        out["regular"] = r["rapm"] - r["playoff_record"] - r["star_boost"]
+        out["star gain"] = r["star_boost"].map("{:+.1f}".format)
+        out["own record"] = r["playoff_record"].map("{:+.1f}".format)
         out["team result"] = [f"{x:+.1f} +/- {e:.1f}" for x, e in
                                  zip(r["playoff_result"], r["playoff_result_se"])]
-        out["moves him"] = r["playoff_record"].map("{:+.1f}".format)
     return out.rename(columns={"orapm": "off", "drapm": "def", "rapm": "total",
                                "rapm_sd": "+/-", f"{by}_floor": f"{100 - 100 * (sure or 0):g}% lower bound"})
 
@@ -187,10 +188,10 @@ def cmd_top(a) -> int:
     _show(_leaders(by, a.n, a.min_poss, col, a.games, a.playoff_weight / 100,
                    1 - a.lower_bound / 100 if a.lower_bound else None))
     if a.games == "playoffs":
-        print("\nexpected: regular-season level plus the usual playoff gain for a star.\n"
+        print("\ntotal = regular season level + the usual playoff gain for a star + his own\n"
+              "playoff record, this year's and others'.\n"
               "team result: how much better or worse than expected his team did with him on\n"
-              "the floor, per 100 possessions. Mostly luck.\n"
-              "moves him: how far that, and his other years' playoffs, change his rating.")
+              "the floor, per 100 possessions. Mostly luck.")
     return 0
 
 
