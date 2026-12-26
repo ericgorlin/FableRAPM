@@ -51,7 +51,7 @@ fablerapm top 2024-25 --games playoffs
 ```
 
 ```bash
-fablerapm top 2024-25 --games both --playoff-weight 50 --sure 90
+fablerapm top 2024-25 --games both --playoff-weight 50 --lower-bound 10
 ```
 
 ```bash

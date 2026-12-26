@@ -60,7 +60,7 @@ button.b{font:600 15px Inter,sans-serif;height:44px;padding:0 16px;border-radius
 <label class="f">Games<select id="set"><option value="r">Regular season</option><option value="b">Both</option><option value="p">Playoffs</option></select></label>
 <label class="f" id="wtl">Playoffs count for<select id="wt"><option value="0.1">10%</option><option value="0.25">25%</option><option value="0.5" selected>50%</option><option value="0.75">75%</option></select></label>
 <label class="f">Skill<select id="by"><option value="t">Total</option><option value="o">Offence</option><option value="d">Defence</option></select></label>
-<label class="f">Sort by<select id="sort"><option value="0">Best estimate</option><option value="0.75">Level we're 75% sure he beats</option><option value="0.9">Level we're 90% sure he beats</option><option value="0.95">Level we're 95% sure he beats</option><option value="0.99">Level we're 99% sure he beats</option></select></label>
+<label class="f">Sort by<select id="sort"><option value="0">Best estimate</option><option value="0.75">25% lower bound</option><option value="0.9">10% lower bound</option><option value="0.95">5% lower bound</option><option value="0.99">1% lower bound</option></select></label>
 <label class="f">Playing time<select id="min"><option value="1">Regulars</option><option value="2">Starters</option><option value="0">Everyone</option></select></label>
 <label class="f">Find a player<input id="q" type="search" placeholder="e.g. Jokic" autocomplete="off"></label>
 </div></div></header>
@@ -143,7 +143,7 @@ function list(){
   r:'Rated on his regular-season level. Playoff games count as evidence for it too, after allowing for how the best players gain there.',
   b:`A mix: ${100-pc}% his regular-season level and ${pc}% his playoff level. For anyone who missed the playoffs, that part is what we would expect of him.`,
   p:`This is not playoff results alone, which are too few to trust. It starts from what we would expect of him in the playoffs. What happened with him on the floor there${code>>1&1?', this year and others,':''} then moves it, but only as far as the sample can be trusted: over a few hundred possessions, most of it is luck.`})[m]+(L?` Based on ${D.games[s]} games, so expect movement. The playoffs have not been played yet.`:'');
- $('lnk').textContent=sure()?`${{t:'Total',o:'Offence',d:'Defence'}[k]}, from the level we're ${Math.round(100*sure())}% sure he beats to the one we're ${Math.round(100*sure())}% sure he doesn't`:`${{t:'Total',o:'Offence',d:'Defence'}[k]}, with its likely range (right about 2 times in 3)`;
+ $('lnk').textContent=`${{t:'Total',o:'Offence',d:'Defence'}[k]}, ${sure()?`${Math.round(100-100*sure())}% to ${Math.round(100*sure())}% bounds`:'± 1 standard error'}`;
  $('cnt').textContent=`${num(ids.length)} ${s==='all'?'player seasons':'players'} with at least ${s==='all'&&m!=='p'?'the usual playing time':+$('min').value===0&&m!=='p'?`${num(L?D.minPossCurrent:D.minPoss)} possessions, or ${D.minPlayoff} in the playoffs`:num(Math.max(Math.round(need(s==='all'?0:+s)),1))+(m==='p'?' playoff':' regular-season')+' possessions'}. Tap one to add his career below.`;
  let rows=ids.map((i,r)=>[i,r+1]);if(q)rows=rows.filter(([i])=>P0[R.p[i]].includes(q));
  const top=rows.slice(0,shown);let lo=0,hi=1;
@@ -167,7 +167,7 @@ function chips(){$('chips').innerHTML=picks.map((p,j)=>`<span class="chip sw" st
 let pts=[];
 function draw(){
  const el=$('chart'),W=el.clientWidth,H=el.clientHeight,L=36,B=30,T=14,Rr=34,k=$('what').value,ax=$('axis').value;pts=[];
- $('bandnote').textContent=(sure()?`The shaded range runs from the level we're ${Math.round(100*sure())}% sure he beats to the one we're ${Math.round(100*sure())}% sure he doesn't.`:'The shaded range covers the true value about two times in three.')+(mode()==='p'?` Only seasons with at least ${D.minPlayoff} playoff possessions are shown.`:'');
+ $('bandnote').textContent=(sure()?`Shaded: ${Math.round(100-100*sure())}% to ${Math.round(100*sure())}% bounds.`:'Shaded: ± 1 standard error, which covers the true value about two times in three.')+(mode()==='p'?` Only seasons with at least ${D.minPlayoff} playoff possessions are shown.`:'');
  const lost=ax==='a'?picks.filter(p=>D.birth[p]==null).map(p=>D.players[p]):[];$('cnote').textContent=lost.length?`No birth date on record for ${lost.join(' or ')}, so he cannot be lined up by age.`:'';
  const bare=mode()==='p'?picks.filter(p=>!R.p.some((q,i)=>q===p&&R.m[i]>=D.minPlayoff)).map(p=>D.players[p]):[];if(bare.length)$('cnote').textContent+=` ${bare.join(' and ')} had no playoffs long enough to show.`;
  const S=picks.map(p=>{const r=[];for(let i=0;i<N;i++)if(R.p[i]===p&&(mode()!=='p'||R.m[i]>=D.minPlayoff)){const y=+D.seasons[R.s[i]].slice(0,4)+1,b=D.birth[p];if(ax==='a'&&b==null)continue;r.push({i,x:ax==='s'?y:y+.1-b,v:val(i,k),e:NQ[sure()]*sdv(i,k)})}return r});

@@ -136,8 +136,8 @@ def test_whole_pipeline(league, capsys):
     best = r[r["season"] == SEASONS[1]].sort_values("rapm").iloc[-1]
     assert run(root, "top", "-n", "3", "--min-poss", "0", "--version", "box") == 0
     assert best["player"] in capsys.readouterr().out
-    assert run(root, "top", "-n", "3", "--games", "both", "--sure", "90") == 0
-    assert "90% sure" in capsys.readouterr().out
+    assert run(root, "top", "-n", "3", "--games", "both", "--lower-bound", "10") == 0
+    assert "10% lower bound" in capsys.readouterr().out
     with pytest.raises(SystemExit, match="No playoffs"):
         run(root, "top", "--games", "playoffs")
     assert run(root, "player", *best["player"].split()) == 0

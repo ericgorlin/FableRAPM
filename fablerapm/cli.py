@@ -4,7 +4,7 @@
     fablerapm build      parse it into possessions
     fablerapm validate   check the parse against official NBA box scores
     fablerapm fit        fit the model, write data/results/ratings_*.csv
-    fablerapm top        best players of a season (--games both, --sure 90)
+    fablerapm top        best players of a season (--games both, --lower-bound 10)
     fablerapm player     one player's career
     fablerapm matchup    what two lineups should do to each other
     fablerapm evaluate   compare rating methods on games they never saw
@@ -168,7 +168,7 @@ def _leaders(r: pd.DataFrame, n: int, min_poss: float | None = None, by: str = "
                                  zip(r["playoff_result"], r["playoff_result_se"])]
         out["moves him"] = r["playoff_record"].map("{:+.1f}".format)
     return out.rename(columns={"orapm": "off", "drapm": "def", "rapm": "total",
-                               "rapm_sd": "+/-", f"{by}_floor": f"{100 * (sure or 0):.0f}% sure"})
+                               "rapm_sd": "+/-", f"{by}_floor": f"{100 - 100 * (sure or 0):g}% lower bound"})
 
 
 def cmd_top(a) -> int:
@@ -185,7 +185,7 @@ def cmd_top(a) -> int:
     if a.games == "playoffs" and not (by["playoff_off_poss"] > 0).any():
         raise SystemExit("No playoffs have been played that season yet")
     _show(_leaders(by, a.n, a.min_poss, col, a.games, a.playoff_weight / 100,
-                   a.sure / 100 if a.sure else None))
+                   1 - a.lower_bound / 100 if a.lower_bound else None))
     if a.games == "playoffs":
         print("\nexpected: regular-season level plus the usual playoff gain for a star.\n"
               "team result: how much better or worse than expected his team did with him on\n"
@@ -318,8 +318,8 @@ def main(argv=None) -> int:
                      help="what to rate him on; playoffs lists only those who played in them")
     top.add_argument("--playoff-weight", type=float, default=50, metavar="PERCENT",
                      help="how much the playoffs count with --games both (default 50)")
-    top.add_argument("--sure", type=float, default=None, metavar="PERCENT",
-                     help="rank by the level we are this sure he beats, e.g. 90")
+    top.add_argument("--lower-bound", type=float, default=None, metavar="PERCENT",
+                     help="rank by this lower bound, e.g. 10: a 10%% chance he is worse")
     top.add_argument("--min-poss", type=float, default=None)
     player = add("player", cmd_player)
     player.add_argument("name", nargs="+")
