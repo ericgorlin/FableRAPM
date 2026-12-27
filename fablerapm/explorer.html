@@ -14,7 +14,7 @@ body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-u
 h1,h2,h3{font-family:Outfit,Inter,sans-serif;font-weight:600;line-height:1.08;margin:0;text-wrap:balance}
 h1{font-size:clamp(32px,5vw,48px)}h2{font-size:clamp(24px,3vw,32px)}h3{font-size:19px}
 p{margin:0;max-width:68ch}
-.band{padding:clamp(22px,3vw,44px) max(4vw,16px)}.in{max-width:1240px;margin:auto}
+.band{padding:clamp(22px,3vw,44px) max(4vw,16px)}.in{max-width:1240px;margin:auto}.wide{max-width:1640px}
 header{background:var(--sky);color:var(--onsky)}header p{margin-top:10px;font-size:17px}
 .tools{display:flex;flex-wrap:wrap;gap:12px;margin-top:20px}
 label.f{display:grid;gap:4px;font-size:14px;font-weight:500}
@@ -25,17 +25,20 @@ input[type=search]{width:220px}
 @media(max-width:860px){.main{grid-template-columns:minmax(0,1fr)}}
 .wrap{overflow-x:auto;border-block:1px solid var(--line)}
 table{border-collapse:separate;border-spacing:0;width:100%;font-variant-numeric:tabular-nums}
-th,td{padding:0 10px;height:48px;text-align:end;white-space:nowrap;border-bottom:1px solid var(--line);background:var(--bg)}
+th,td{padding:0 8px;height:48px;text-align:end;white-space:nowrap;border-bottom:1px solid var(--line);background:var(--bg)}
 tbody tr:last-child td{border-bottom:0}th{padding:0;font-weight:500;font-size:14px;vertical-align:bottom}
-th button{font:inherit;color:var(--soft);background:none;border:0;width:100%;min-height:52px;padding:6px 10px;text-align:inherit;cursor:pointer;line-height:1.2;white-space:normal;min-width:62px}
+th button{font:inherit;color:var(--soft);background:none;border:0;width:100%;min-height:52px;padding:6px 8px;text-align:inherit;cursor:pointer;line-height:1.2;white-space:normal;min-width:0}
 th button:hover{color:var(--ink)}th[aria-sort] button{color:var(--ink);font-weight:600}th button i{font-style:normal;display:inline-block;width:1em}
-.l{text-align:start}td.s{color:var(--soft);font-size:14.5px}td small{font-size:13px;font-weight:400;color:var(--soft)}.yr{display:block;line-height:1.2;margin-top:-1px}td.on{font-weight:600}td.big{font-weight:600}
+.l{text-align:start}td.s{color:var(--soft);font-size:14.5px}td small{font-size:13px;font-weight:400;color:var(--soft)}.yr{display:block;white-space:normal;max-width:112px;margin-inline-start:auto;line-height:1.2;margin-top:-1px}td.on{font-weight:600}td.big{font-weight:600}
 .st{position:sticky;z-index:1}.st.n{left:0;width:44px;min-width:44px;color:var(--soft)}.st.p{left:44px}thead .st{z-index:2}
-td.p button{font:600 16px Inter,sans-serif;color:inherit;background:none;border:0;padding:0;height:43px;text-align:start;cursor:pointer;max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+td.p button small{display:block;line-height:1.2}td.p button{font:600 16px/1.25 Inter,sans-serif;color:inherit;background:none;border:0;padding:0;height:43px;text-align:start;cursor:pointer;max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 tbody tr{cursor:pointer}tbody tr:hover td,tr.sel td{background:var(--pick)}
 .rng{position:relative;display:block;width:130px;height:20px}.rng u{position:absolute;top:9px;height:2px;background:var(--ink)}.rng s{position:absolute;top:5px;width:10px;height:10px;margin-left:-5px;border-radius:50%;background:var(--def)}.rng b{position:absolute;top:0;bottom:0;width:1px;background:var(--line)}
 #legend{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:8px 32px;margin-top:18px;font-size:14.5px;color:var(--soft)}#legend b{color:var(--ink);font-weight:600}
-@media(max-width:620px){th,td{padding-inline:7px}th button{padding-inline:7px}.st.n{width:34px;min-width:34px;padding-inline:4px}.st.p{left:34px}td.p button{max-width:132px;font-size:15px}}
+.slim .rngc{display:none}@media(min-width:1500px){.yr{max-width:none;white-space:nowrap}}
+@media(max-width:1399px){td{padding-inline:5px}th button{padding-inline:5px;font-size:13.5px}td{font-size:15px}td small{font-size:12.5px}td.s{font-size:14px}td.p button{font-size:15px}}
+.more-x{display:none}.cut+.more-x{display:block}
+@media(max-width:620px){td{padding-inline:7px}th button{padding-inline:7px}.st.n{width:34px;min-width:34px;padding-inline:4px}.st.p{left:34px}td.p button{max-width:132px;font-size:15px}}
 .sw::before{content:"";display:inline-block;width:12px;height:12px;border-radius:3px;margin-inline-end:7px;vertical-align:-1px;background:var(--k)}
 button.b{font:600 15px Inter,sans-serif;height:44px;padding:0 16px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}button.b:hover{background:var(--pick)}
 .adj{display:grid;grid-template-columns:minmax(0,1fr) 52px;gap:4px 16px;padding:14px 0;border-bottom:1px solid var(--line);cursor:pointer}
@@ -57,7 +60,7 @@ button.b{font:600 15px Inter,sans-serif;height:44px;padding:0 16px;border-radius
 </style>
 </head>
 <body>
-<header class="band"><div class="in">
+<header class="band"><div class="in wide">
 <h1 id="title">Best players</h1>
 <p id="sub"></p>
 <div class="tools">
@@ -71,9 +74,10 @@ button.b{font:600 15px Inter,sans-serif;height:44px;padding:0 16px;border-radius
 <label class="f">Find a player<input id="q" type="search" autocomplete="off"></label>
 </div></div></header>
 
-<section class="band"><div class="in">
+<section class="band"><div class="in wide">
 <p class="note" id="cnt" style="margin:0 0 10px"></p>
 <div class="wrap" id="wrap" tabindex="0" role="region" aria-labelledby="title"><table id="tab"><thead id="head"></thead><tbody id="list"></tbody></table></div>
+<p class="note more-x" style="margin-top:6px">More columns to the right: scroll the table sideways.</p>
 <p id="none" style="padding:24px 0" hidden></p>
 <p id="more" style="margin-top:14px"><button class="b" id="morebtn">Show more</button></p>
 <div id="legend"></div>
@@ -149,7 +153,7 @@ const who=i=>view()==='career'?C.p[i]:R.p[i];
 function pool(team=$('team').value){const s=view(),p=mode()==='p',out=[];
  if(s==='career'){const a=C.spans[0];for(let i=0;i<C.p.length;i++)if((p?a.m[i]:a.n[i]+a.m[i])>=need()&&(!team||teams(i).includes(team)))out.push(i)}
  else for(let i=0;i<N;i++)if((s==='all'||R.s[i]==s)&&(p?R.m:R.n)[i]>=need(R.s[i])&&(!team||R.t[i]===team))out.push(i);return out}
-const runs=w=>{const out=[];for(const t of w)out.length&&out.at(-1)[1]===t-1?out.at(-1)[1]=t:out.push([t,t]);return out.map(([a,b])=>`${D.seasons[a].slice(0,4)}–${D.seasons[b].slice(-2)}`).join(', ')};
+const runs=w=>{const out=[];for(const t of w)out.length&&out.at(-1)[1]===t-1?out.at(-1)[1]=t:out.push([t,t]);return out.map(([a,b])=>`${D.seasons[a].slice(0,4)}\u2060–\u2060${D.seasons[b].slice(-2)}`).join(', ')};
 const span=(a,b)=>`${D.seasons[a].slice(0,4)}–${+D.seasons[b].slice(0,4)+1}`;
 /* Columns: id, label, sort value, cell, class, legend. ``rate`` marks numbers the adjustments change. */
 function columns(){
@@ -160,9 +164,9 @@ function columns(){
  const winCols=(what,d)=>{const f=(i,c)=>wins(i,'t',c),e=(i,c)=>wins(i,'t',c,true);rating('wins','Wins added',f,d?'':'big',`what ${what} was worth: wins compared with giving his minutes to the ninth or tenth man of an average team. ${{r:'Regular season only',b:'Regular season plus playoffs, every win equal',p:'Playoffs only'}[m]}.`);dig(f,d);
   rating('each','Wins per game',e,'',"the same per game he finished. Games he left early are not counted: those where a regular was gone for good before the fourth quarter, with under half his usual playing time. That is usually an injury.");dig(e,2);under(i=>num(played(s==='career'?C:R,i))+' games')};
  const under=f=>{const k=c.at(-1),show=k.show;k.show=i=>`${show(i)}<small class="yr">${f(i)}</small>`};
+ const poss=(n,p,f)=>{if(m==='b'){add('n','Possessions',i=>n[i]+p[i],i=>num(n[i]+p[i]),'s');under(f)}else m==='p'?add('m','Playoff possessions',i=>p[i],i=>num(p[i]),'s'):add('n','Possessions',i=>n[i],i=>num(n[i]),'s')};
  if(s==='career'){const a=C.spans[0],top1=C.spans[1],h=C.spans[2],g=(j,k,w)=>(i,c)=>career(j,i,k,w,c);
   add('team','Team',i=>C.t[i],i=>`<span title="${esc(C.ts[i])}">${esc(C.t[i])}</span>`,'l s','the one he played most for. The team filter finds everyone who ever played there, but rates the whole career.');
-  add('years','Years',i=>a.a[i]*100+a.b[i],i=>(C.cut[i]?'… ':'')+span(a.a[i],a.b[i]),'l s',`… means his career began before ${D.seasons[0]}. Those years are not counted.`);
   winCols('his whole career',0);
   rating('t','Average',g(0,'t',w),'big','points per 100 possessions better than an average player of the time, over every possession he played.',1);
   rating('peak','Peak',g(1,'t',w),'',`his level at his best point${code>>1&1?'. Every season is rated with the years around it in mind, so one lucky season does not make a peak':', going by one season alone, luck included'}. Seasons under ${num(D.minPoss)} possessions are too small a sample to count.`,1);
@@ -172,31 +176,30 @@ function columns(){
   rating('any5',`Best ${C.peakYears}, any years`,g(3,'t',w),'','his five highest-rated seasons wherever they fall, short ones left out.',1);
   under(i=>runs(C.which[i]));
   rating('o','Offence',g(0,'o',w),'');rating('d','Defence',g(0,'d',w),'');
-  if(m==='b'){rating('reg','Regular season',g(0,'t',0),'s');rating('po','Playoffs',g(0,'t',1),'s','his playoff level. For someone who never got there, what we would expect.')}
-  if(m!=='p')add('n','Regular possessions',i=>a.n[i],i=>num(a.n[i]),'s');
-  if(m!=='r')add('m','Playoff possessions',i=>a.m[i],i=>num(a.m[i]),'s');
+  if(m==='b'){rating('reg','Regular',g(0,'t',0),'s');rating('po','Playoffs',g(0,'t',1),'s','his playoff level. For someone who never got there, what we would expect.')}
+  poss(a.n,a.m,i=>a.m[i]?num(a.m[i])+' playoff':'');
   if(m==='p')add('km','Playoffs played',i=>a.km[i],i=>a.km[i],'s');
  }else{const g=(k,w)=>(i,c)=>season(i,k,w,c);
   add('team','Team',i=>R.t[i],i=>esc(R.t[i]),'l s');
-  if(s==='all')add('years','Season',i=>R.s[i],i=>D.seasons[R.s[i]],'l s');
   rating('t','Total',g('t',w),'big','points per 100 possessions better than an average player.',1);
   add('range','Range',i=>season(i,'t',w)[0],null,'l rngc');
   winCols('his season',1);
   rating('o','Offence',g('o',w),'');rating('d','Defence',g('d',w),'');
-  if(m==='b'){rating('reg','Regular season',g('t',0),'s');rating('po','Playoffs',g('t',1),'s','his playoff level. For someone who missed them, what we would expect.')}
+  if(m==='b'){rating('reg','Regular',g('t',0),'s');rating('po','Playoffs',g('t',1),'s','his playoff level. For someone who missed them, what we would expect.')}
   if(m==='p'){add('reg','Regular season',(i,c)=>season(i,'t',0,c)[0],null,'','his regular-season rating, where the total starts from.',1);
    add('star','Usual gain',(i,c)=>boost(i,c),i=>boost(i)>=.05?sg(boost(i)):'','','good players gain more in the playoffs than their regular ratings say: about 13% of however far above average they are. Below-average players neither gain nor lose.',1);
    add('own','Own record',(i,c)=>own(i,c),null,'','how far his own playoffs, this year and others, move him from there. Small, because most of a playoff run is luck.',1);
    if(code===FULL)add('team5','Team result',i=>R.x[i],i=>`${sg(R.x[i]/10)} <span style="color:var(--soft)">± ${(R.xe[i]/10).toFixed(1)}</span>`,'','how much better or worse than expected his team did with him on the floor in these playoffs. All five players share it.')}
   if(m==='r'&&s!=='all'&&code===FULL)add('best','Chance he was best',i=>R.best[i],i=>R.best[i]>=5?Math.round(R.best[i]/10)+'%':'','s');
-  if(m!=='p')add('n','Regular possessions',i=>R.n[i],i=>num(R.n[i]),'s');
-  if(m!=='r')add('m','Playoff possessions',i=>R.m[i],i=>R.m[i]||m==='p'?num(R.m[i]):live(R.s[i])?'to come':'missed','s');
+  poss(R.n,R.m,i=>R.m[i]?num(R.m[i])+' playoff':live(R.s[i])?'no playoffs yet':'missed playoffs');
  }
  return c}
+const NOTE=()=>view()==='career'&&C.cut.some(x=>x)?[['…',`his career began before ${D.seasons[0]}. Those years are not counted.`]]:[];
 const TEXT=new Set(['player','team']);
 const START=()=>({id:view()==='career'?'wins':'t',up:false});
 let sort=null;
 const ranked=(ids,col,up,c)=>{const g=new Map(ids.map(i=>[i,col.get(i,c)]));return ids.slice().sort((a,b)=>{const x=g.get(a),y=g.get(b),d=typeof x==='string'?x.localeCompare(y):x-y;return(up?d:-d)||a-b})};
+const fit=()=>{const x=$('wrap'),over=()=>x.scrollWidth>x.clientWidth+1;x.classList.remove('slim');if(over())x.classList.add('slim');x.classList.toggle('cut',over())};
 const nobody=q=>{const s=view(),team=$('team').value,m=mode(),mine=n=>P0[n].includes(q);
  if(!P0.some(n=>n.includes(q)))return`No player by that name is listed in this version. Listing takes ${num(D.minPoss)} possessions in a season, ${D.minPlayoff} in the playoffs, or ${D.minPossCurrent} in a season still being played.`;
  if(team&&pool('').some(i=>mine(who(i))))return`He is listed, but not for ${team}. Set the team to "All teams".`;
@@ -222,11 +225,11 @@ function list(){
  const top=rows.slice(0,shown),rng=cols.find(c=>c.id==='range');let x=null,z=zz();
  if(rng){let lo=0,hi=1;for(const[i]of top){const[v,e]=season(i,'t',wt());lo=Math.min(lo,v-z*e);hi=Math.max(hi,v+z*e)}x=v=>(v-lo)/(hi-lo)*100;
   rng.show=i=>{const[v,e]=season(i,'t',wt());return`<span class="rng"><b style="left:${x(0)}%"></b><u style="left:${x(v-z*e)}%;width:${x(v+z*e)-x(v-z*e)}%"></u><s style="left:${x(v)}%"></s></span>`}}
- $('head').innerHTML='<tr><th class="st n"><span style="display:block;padding:0 10px 15px">#</span></th>'+cols.map(c=>`<th class="${c.cls.includes('l')?'l':''}${c.id==='player'?' st p':''}"${c.id===sort.id?` aria-sort="${sort.up?'ascending':'descending'}"`:''}><button data-c="${c.id}">${esc(c.label)}${c.id===sort.id?`<i aria-hidden="true">${sort.up?' ↑':' ↓'}</i>`:''}</button></th>`).join('')+'</tr>';
- $('list').innerHTML=top.map(([i,r])=>{const sel=picks.includes(who(i));return`<tr data-i="${i}"${sel?' class="sel"':''}><td class="st n">${r}</td>`+cols.map(c=>c.id==='player'?`<td class="l st p"><button aria-pressed="${sel}">${esc(D.players[who(i)])}</button></td>`:`<td class="${c.cls}${c.id===sort.id?' on':''}">${c.show(i)}</td>`).join('')+'</tr>'}).join('');
+ $('head').innerHTML='<tr><th class="st n"><span style="display:block;padding:0 10px 15px">#</span></th>'+cols.map(c=>`<th class="${c.cls.includes('l')?'l':''}${c.cls.includes('rngc')?' rngc':''}${c.id==='player'?' st p':''}"${c.id===sort.id?` aria-sort="${sort.up?'ascending':'descending'}"`:''}><button data-c="${c.id}">${esc(c.label)}${c.id===sort.id?`<i aria-hidden="true">${sort.up?' ↑':' ↓'}</i>`:''}</button></th>`).join('')+'</tr>';
+ $('list').innerHTML=top.map(([i,r])=>{const sel=picks.includes(who(i));return`<tr data-i="${i}"${sel?' class="sel"':''}><td class="st n">${r}</td>`+cols.map(c=>c.id==='player'?`<td class="l st p"><button aria-pressed="${sel}">${esc(D.players[who(i)])}${car?`<small>${C.cut[i]?'… ':''}${span(C.spans[0].a[i],C.spans[0].b[i])}</small>`:s==='all'?`<small>${D.seasons[R.s[i]]}</small>`:''}</button></td>`:`<td class="${c.cls}${c.id===sort.id?' on':''}">${c.show(i)}</td>`).join('')+'</tr>'}).join('');
  $('wrap').hidden=!top.length;$('none').hidden=!!top.length;if(!top.length)$('none').textContent=q?nobody(q):'Nobody fits these settings.';
- $('legend').innerHTML=(sure()?[['Lower bounds',`there is a ${Math.round(100-100*sure())}% chance the true value is below the number shown. Offence and defence no longer add up to the total.`]]:[['±','one standard error. The true value is within it about two times in three.']]).concat(cols.filter(c=>c.tip).map(c=>[c.label,c.tip])).map(([a,b])=>`<p><b>${esc(a)}:</b> ${esc(b)}</p>`).join('');
- $('more').hidden=rows.length<=shown;
+ $('legend').innerHTML=(sure()?[['Lower bounds',`there is a ${Math.round(100-100*sure())}% chance the true value is below the number shown. Offence and defence no longer add up to the total.`]]:[['±','one standard error. The true value is within it about two times in three.']]).concat(NOTE()).concat(cols.filter(c=>c.tip).map(c=>[c.label,c.tip])).map(([a,b])=>`<p><b>${esc(a)}:</b> ${esc(b)}</p>`).join('');
+ $('more').hidden=rows.length<=shown;fit();
 }
 function moved(){
  if(code===FULL){$('moved').innerHTML='<h3>What your settings change</h3><p class="note">Turn a switch off to see who gains and who loses.</p>';return}
@@ -301,7 +304,7 @@ $('ver').onchange=()=>load($('ver').value,D?{ids:picks.map(p=>D.ids[p]),want:sho
 const was=store.get();if(['p','r','b'].includes(was.games))want=was.games;for(const i of['wt','low'])if([...$(i).options].some(o=>o.value===was[i]))$(i).value=was[i];
 if(was.v==='box')$('ver').value='box';
 load($('ver').value,was);
-const ro=new ResizeObserver(()=>D&&draw());ro.observe($('chart'));
+const ro=new ResizeObserver(()=>{if(D){draw();fit()}});ro.observe($('chart'));
 }
 </script>
 </body>
